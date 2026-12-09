@@ -6,6 +6,9 @@
 
 export type HistoryOutcome = "completed" | "partial" | "failed" | "cancelled";
 
+/** permanent = the URL/file is gone (404/410); transient = worth retrying. */
+export type HistoryReason = "permanent" | "transient" | "unknown";
+
 export interface HistoryRecord {
   job_id: string;
   url: string;
@@ -15,6 +18,7 @@ export interface HistoryRecord {
   files_ok: number;
   files_not_ok: number;
   error: string | null;
+  reason: HistoryReason | null;
   ts: string;
 }
 
@@ -27,4 +31,9 @@ export function outcomeToStatus(outcome: HistoryOutcome): "completed" | "failed"
     case "partial":   return "partial";
     default:          return "partial";
   }
+}
+
+/** Outcomes whose URLs are worth offering for a retry. */
+export function isRetryable(outcome: HistoryOutcome): boolean {
+  return outcome === "failed" || outcome === "partial";
 }

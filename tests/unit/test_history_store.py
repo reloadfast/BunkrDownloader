@@ -21,6 +21,7 @@ from src.web.history import (
     _resolve_max_records,
     album_key,
     build_record,
+    classify_reason,
 )
 
 
@@ -203,3 +204,30 @@ class TestHistoryStore:
     def test_invalid_max_records_env_falls_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HISTORY_MAX_RECORDS", "not-a-number")
         assert _resolve_max_records() == DEFAULT_MAX_RECORDS
+
+
+class TestClassifyReason:
+    """classify_reason() separates dead URLs from worth-retrying failures."""
+
+    def test_404_is_permanent(self) -> None:
+        assert classify_reason(
+            "RuntimeError: Error downloading from https://x/f/abc: 404 Client Error: Not Found for url: https://x/f/abc",
+        ) == "permanent"
+
+    def test_gone_is_permanent(self) -> None:
+        assert classify_reason("410 Gone") == "permanent"
+
+    def test_timeout_is_transient(self) -> None:
+        assert classify_reason("ReadTimeout: HTTPSConnectionPool(host='x'): Read timed out.") == "transient"
+
+    def test_connection_reset_is_transient(self) -> None:
+        assert classify_reason("Connection reset by peer") == "transient"
+
+    def test_unrecognised_is_unknown(self) -> None:
+        assert classify_reason("simulated fetch failure") == "unknown"
+
+    def test_empty_is_unknown(self) -> None:
+        assert classify_reason(None) == "unknown"
+
+    def test_permanent_wins_over_transient_markers(self) -> None:
+        assert classify_reason("404 Not Found after connection reset") == "permanent"

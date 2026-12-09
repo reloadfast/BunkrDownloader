@@ -38,6 +38,37 @@ OUTCOME_PARTIAL = "partial"
 OUTCOME_FAILED = "failed"
 OUTCOME_CANCELLED = "cancelled"
 
+#: Failure-reason vocabulary: whether a failed URL is worth retrying.
+REASON_PERMANENT = "permanent"
+REASON_TRANSIENT = "transient"
+REASON_UNKNOWN = "unknown"
+
+_PERMANENT_MARKERS = ("404", "410", "not found", "gone", "no longer exists")
+_TRANSIENT_MARKERS = (
+    "timed out", "timeout", "connection", "reset", "refused",
+    "temporary", "unavailable", "maintenance",
+)
+
+
+def classify_reason(error_text: str | None) -> str:
+    """Classify a failure message as permanent / transient / unknown.
+
+    Message-based on purpose: ``validate_and_download`` wraps transport
+    errors in ``RuntimeError`` before they reach the web layer, so the
+    exception type alone carries no signal. Markers are matched
+    case-insensitively; permanent wins when both families appear (a 404
+    behind a timeout note is still a 404).
+    """
+
+    if not error_text:
+        return REASON_UNKNOWN
+    lowered = error_text.lower()
+    if any(marker in lowered for marker in _PERMANENT_MARKERS):
+        return REASON_PERMANENT
+    if any(marker in lowered for marker in _TRANSIENT_MARKERS):
+        return REASON_TRANSIENT
+    return REASON_UNKNOWN
+
 #: Outcomes that mean "the files for this album exist on disk (all or most)".
 SUCCESSFUL_OUTCOMES = frozenset({OUTCOME_COMPLETED, OUTCOME_PARTIAL})
 
@@ -106,15 +137,18 @@ def build_record(  # pylint: disable=too-many-arguments
     files_ok: int,
     files_not_ok: int,
     error: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """Build one history record dict.
 
     Shape (one JSON object per line in ``history.jsonl``):
 
     ``job_id``/``url``/``album_id``/``outcome``/``files_total``/``files_ok``/
-    ``files_not_ok``/``error``/``ts``. ``files_ok`` counts files whose task
-    reached 100% while still visible; ``files_not_ok`` counts tasks hidden by
-    the pipeline (failure, skip-because-exists, or maintenance).
+    ``files_not_ok``/``error``/``reason``/``ts``. ``files_ok`` counts files
+    whose task reached 100% while still visible; ``files_not_ok`` counts tasks
+    hidden by the pipeline (failure, skip-because-exists, or maintenance).
+    ``reason`` classifies failures as permanent/transient/unknown (see
+    :func:`classify_reason`); ``error`` carries the raw message.
     """
 
     return {
@@ -126,6 +160,7 @@ def build_record(  # pylint: disable=too-many-arguments
         "files_ok": files_ok,
         "files_not_ok": files_not_ok,
         "error": error,
+        "reason": reason,
         "ts": datetime.now(timezone.utc).isoformat(),
     }
 

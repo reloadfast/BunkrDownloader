@@ -83,6 +83,10 @@ class TestHistoryRecording:
             record = records[0]
             assert record["outcome"] == "failed"
             assert record["album_id"] == "fail"
+            # The raw exception message reaches the record (not a placeholder),
+            # and an unrecognised message classifies as unknown.
+            assert "simulated fetch failure" in (record["error"] or "")
+            assert record["reason"] == "unknown"
 
     def test_partial_url_records_partial(self, tmp_path) -> None:
         """A URL where some tasks are hidden (not_ok > 0) produces 'partial'."""
@@ -113,6 +117,8 @@ class TestHistoryRecording:
             record = records[0]
             assert record["outcome"] == "partial"
             assert record["files_not_ok"] >= 1
+            # Partial records list the failure event names that occurred.
+            assert "Download error" in (record["error"] or "")
 
 
 class TestHistoryAPI:

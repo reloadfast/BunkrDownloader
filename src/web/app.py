@@ -60,6 +60,7 @@ from src.web.history import (
     OUTCOME_PARTIAL,
     album_key,
     build_record,
+    classify_reason,
     history_store,
 )
 from src.web.update_check import get_update_status
@@ -521,6 +522,11 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._failure_events = 0
         self._failure_details = []
 
+    def failure_reasons(self) -> list[str]:
+        """Return the distinct failure event names observed for one URL."""
+
+        return list(dict.fromkeys(self._failure_details))
+
     def task_outcome_summary(self) -> dict[str, int]:
         """Return per-task outcome counts observed so far (web layer only).
 
@@ -794,16 +800,15 @@ def _record_history_url(
     url: str,
     outcome: str,
     manager: WebLiveManager,
+    error: str | None = None,
 ) -> None:
     """Append one history record for a processed URL — never breaks the job."""
 
     try:
         summary = manager.task_outcome_summary()
-        error = None
-        if outcome == OUTCOME_FAILED:
-            error = "exception"
-        elif summary["reasons"] > 0:
-            error = f"{summary['reasons']} failure event(s)"
+        reasons = manager.failure_reasons()
+        if error is None and reasons:
+            error = ", ".join(reasons)
         record = build_record(
             job_id=job_id,
             url=url,
@@ -812,6 +817,7 @@ def _record_history_url(
             files_ok=summary["ok"],
             files_not_ok=summary["not_ok"],
             error=error,
+            reason=classify_reason(error),
         )
         history_store.append(record)
     except Exception:  # pylint: disable=broad-exception-caught
@@ -860,7 +866,10 @@ async def _process_urls_in_job(
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
             failed += 1
-            _record_history_url(job.job_id, url_str, OUTCOME_FAILED, manager)
+            _record_history_url(
+                job.job_id, url_str, OUTCOME_FAILED, manager,
+                error=f"{type(exc).__name__}: {exc}"[:300],
+            )
             manager.update_log(event="Download failed", details=f"{url_str}: {exc}")
     return failed
 
