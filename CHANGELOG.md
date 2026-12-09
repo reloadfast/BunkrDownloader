@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## v0.20.4 (2026-12-09)
+
+### Documentation
+
+* docs: rename CLAUDE.md to AGENTS.md
+
+The guidance file is agent-neutral and owned by whichever coding agent
+works in this repo. Also records the skip-because-exists outcome
+semantics and the reason: null change in the download-history bullet. ([`fcd8f86`](https://github.com/reloadfast/BunkrDownloader/commit/fcd8f868638559534e3c44075445de49ed71f11b))
+
+### Fix
+
+* fix(web): count skip-because-exists as ok and summarize batch outcomes
+
+Re-running an album whose files already existed on disk could never record
+&#39;completed&#39;: MediaDownloader hides skip tasks, the outcome summary counted
+every hidden task as not_ok, and &#39;Skipped download&#39; sat in
+_FAILURE_LOG_EVENTS — so a complete album recorded &#39;partial/unknown&#39; on
+every retry, and the Why column showed &#39;unknown&#39; even with no error text.
+
+- Drop &#39;Skipped download&#39; from _FAILURE_LOG_EVENTS; track it separately via
+  WebLiveManager.skipped_file_count(), reset per URL with the batch.
+- _outcome_file_counts() folds skips into files_ok; records with no error
+  carry reason: null instead of &#39;unknown&#39;.
+- Frontend: clear the URL textarea after a successful submit (mirrors the
+  batch CLI clearing URLs.txt) and toast a per-outcome batch summary when
+  a job reaches a terminal status.
+
+Pinned by three new regression tests (unit + integration). ([`3abe455`](https://github.com/reloadfast/BunkrDownloader/commit/3abe4554b674e1d8796e9d4b0540cebd280c1a18))
+
 ## v0.20.3 (2026-12-09)
 
 ### Documentation
