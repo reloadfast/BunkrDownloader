@@ -1,7 +1,7 @@
 import type { JobStatus } from "../../lib/events";
 
 interface StatusPillProps {
-  status: JobStatus | "idle";
+  status: JobStatus | "idle" | "partial";
 }
 
 /**
@@ -49,6 +49,7 @@ function toVariant(status: StatusPillProps["status"]) {
     case "completed": return { accent: "var(--success-500)", label: "Completed" };
     case "failed":    return { accent: "var(--danger-500)",  label: "Failed" };
     case "cancelled": return { accent: "var(--warning-500)", label: "Cancelled" };
+    case "partial":   return { accent: "var(--warning-500)", label: "Partial" };
     case "pending":   return { accent: "var(--accent-400)",  label: "Pending" };
     case "idle":
     default:          return { accent: "var(--ink-muted)",   label: "Idle" };

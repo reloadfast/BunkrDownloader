@@ -44,6 +44,15 @@ from src.config import (
 )
 from src.downloaders.transfer_context import make_transfer_context
 from src.file_utils import PathOutsideSandboxError, resolve_within_allowed_root
+from src.web.history import (
+    OUTCOME_CANCELLED,
+    OUTCOME_COMPLETED,
+    OUTCOME_FAILED,
+    OUTCOME_PARTIAL,
+    album_key,
+    build_record,
+    history_store,
+)
 from src.web.update_check import get_update_status
 
 _env_version = os.getenv("APP_VERSION", "")
@@ -142,6 +151,13 @@ class DownloadResponse(BaseModel):
     """Identifier returned after a job has been scheduled."""
 
     job_id: str
+    history_hits: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description=(
+            "Album keys with prior successful downloads "
+            "(for 'already downloaded' warnings)."
+        ),
+    )
 
 
 class JobInfo(BaseModel):
@@ -306,6 +322,30 @@ class JobEventBroker:
             self._subscribers.discard(queue)
 
 
+#: Log events that mean "this URL did not fully download" — used to build the
+#: per-record ``error`` snippet for the history store. Kept in the web layer
+#: only: nothing in the download pipeline imports this set.
+_FAILURE_LOG_EVENTS = frozenset({
+    "Fetch failed",
+    "Download failed",
+    "Download error",
+    "Download link unresolved",
+    "Request error",
+    "No response",
+    "Server error",
+    "Exceeded retry attempts",
+    "Skipped download",
+    "Non-operational subdomain",
+    "Insufficient disk space",
+    "Download stopped",
+    "Transient error",
+    "Retry resolution failed",
+})
+
+#: Cap on how many distinct failure details one history record carries.
+_MAX_HISTORY_ERROR_DETAILS = 5
+
+
 class WebLiveManager:  # pylint: disable=too-many-instance-attributes
     """Adapter that mirrors the CLI LiveManager API for the web frontend."""
 
@@ -327,6 +367,13 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._tasks: dict[int, dict[str, Any]] = {}
         self._started_at = datetime.now(timezone.utc)
         self._log_level = log_level.lower()
+        # Per-URL outcome observation for the history store (web-layer only).
+        # ``_url_outcomes`` maps url -> outcome string for URLs processed by
+        # this manager instance; populated by _record_url_outcome() after each
+        # validate_and_download() call returns (success or exception).
+        self._url_outcomes: dict[str, str] = {}
+        self._failure_events = 0
+        self._failure_details: list[str] = []
         # Mirror the CLI boot message so behaviour stays consistent.
         self.update_log(event="Script started", details="The script has started execution.")
         self.update_log(
@@ -445,10 +492,50 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._run_in_loop(_impl)
 
     def update_log(self, *, event: str, details: str) -> None:
-        """Append a log entry to the job timeline and broadcast it."""
+        """Append a log entry to the job timeline and broadcast it.
 
+        Failure-ish events (see ``_FAILURE_LOG_EVENTS``) are counted into
+        ``self._failure_events`` so the job runner can build the history
+        record's ``error`` snippet without re-parsing the event stream.
+        """
+
+        if event in _FAILURE_LOG_EVENTS:
+            self._failure_events += 1
+            if len(self._failure_details) < _MAX_HISTORY_ERROR_DETAILS:
+                self._failure_details.append(event)
         payload = {"type": "log", "event": event, "details": details}
         self._run_in_loop(self._broker.publish, payload)
+
+    def reset_failure_observation(self) -> None:
+        """Clear the failure counters before observing the next URL."""
+
+        self._failure_events = 0
+        self._failure_details = []
+
+    def task_outcome_summary(self) -> dict[str, int]:
+        """Return per-task outcome counts observed so far (web layer only).
+
+        ``total`` counts every task seen; ``ok`` counts tasks that reached
+        100% while still visible (a successful download), ``not_ok`` counts
+        tasks the pipeline hid (failure, skip-because-exists, maintenance).
+        ``reasons`` is the count of failure-ish log events seen.
+        """
+
+        total = 0
+        ok = 0
+        not_ok = 0
+        for task in self._tasks.values():
+            total += 1
+            if task.get("finished") and task.get("visible", True):
+                ok += 1
+            elif not task.get("visible", True):
+                not_ok += 1
+        return {
+            "total": total,
+            "ok": ok,
+            "not_ok": not_ok,
+            "reasons": self._failure_events,
+        }
 
     def log_debug(self, *, event: str, details: str) -> None:
         """Emit a log entry only when the current log level enables debug output."""
@@ -693,6 +780,73 @@ def _build_namespace(url: str, request: DownloadRequest) -> Namespace:
     )
 
 
+def _record_history_url(
+    job_id: str,
+    url: str,
+    outcome: str,
+    manager: WebLiveManager,
+) -> None:
+    """Append one history record for a processed URL — never breaks the job."""
+
+    try:
+        summary = manager.task_outcome_summary()
+        error = None
+        if outcome == OUTCOME_FAILED:
+            error = "exception"
+        elif summary["reasons"] > 0:
+            error = f"{summary['reasons']} failure event(s)"
+        record = build_record(
+            job_id=job_id,
+            url=url,
+            outcome=outcome,
+            files_total=summary["total"],
+            files_ok=summary["ok"],
+            files_not_ok=summary["not_ok"],
+            error=error,
+        )
+        history_store.append(record)
+    except Exception:  # pylint: disable=broad-exception-caught
+        # History is best-effort: a broken store must never fail a download.
+        logger.warning("Could not record history for %s", url, exc_info=True)
+
+
+async def _process_urls_in_job(
+    job: Job,
+    manager: WebLiveManager,
+    bunkr_status: dict[str, str],
+    transfer_context: Any,  # TransferContext
+) -> None:
+    """Process all URLs in a download job, recording history for each."""
+
+    for index, url_obj in enumerate(job.request.urls, start=1):
+        url_str = str(url_obj)
+        if len(job.request.urls) > 1:
+            manager.update_log(
+                event="Processing URL",
+                details=f"{index}/{len(job.request.urls)}: {url_obj}",
+            )
+        manager.log_debug(event="Debug", details=f"Starting download for {url_obj}")
+        # Reset failure observation before each URL so the history record
+        # for this URL reflects only its own failure events.
+        manager.reset_failure_observation()
+        args = _build_namespace(url_str, job.request)
+        try:
+            await validate_and_download(
+                bunkr_status, url_str, manager, args=args,
+                transfer_context=transfer_context,
+            )
+            summary = manager.task_outcome_summary()
+            outcome = OUTCOME_PARTIAL if summary["not_ok"] > 0 else OUTCOME_COMPLETED
+            _record_history_url(job.job_id, url_str, outcome, manager)
+            manager.log_debug(event="Debug", details=f"Completed download for {url_obj}")
+        except asyncio.CancelledError:
+            _record_history_url(job.job_id, url_str, OUTCOME_CANCELLED, manager)
+            raise
+        except Exception:  # pylint: disable=broad-exception-caught
+            _record_history_url(job.job_id, url_str, OUTCOME_FAILED, manager)
+            raise
+
+
 async def _run_download_job(job: Job) -> None:
     """Execute the download flow while emitting updates through the live manager."""
 
@@ -730,19 +884,7 @@ async def _run_download_job(job: Job) -> None:
             event="Debug",
             details=f"Fetched bunkr status for {len(bunkr_status)} hosts",
         )
-        for index, url in enumerate(job.request.urls, start=1):
-            if len(job.request.urls) > 1:
-                manager.update_log(
-                    event="Processing URL",
-                    details=f"{index}/{len(job.request.urls)}: {url}",
-                )
-            manager.log_debug(event="Debug", details=f"Starting download for {url}")
-            args = _build_namespace(str(url), job.request)
-            await validate_and_download(
-                bunkr_status, str(url), manager, args=args,
-                transfer_context=transfer_context,
-            )
-            manager.log_debug(event="Debug", details=f"Completed download for {url}")
+        await _process_urls_in_job(job, manager, bunkr_status, transfer_context)
 
         manager.stop()
         job.status = JobStatus.COMPLETED
@@ -902,11 +1044,20 @@ async def start_download(request: DownloadRequest) -> DownloadResponse:
         except PathOutsideSandboxError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # Check history for prior successful downloads before scheduling.
+    history_hits: dict[str, dict[str, Any]] = {}
+    for url_obj in request.urls:
+        album = album_key(str(url_obj))
+        if album:
+            record = history_store.latest_successful(album)
+            if record:
+                history_hits[album] = record
+
     job = Job(job_id=uuid4().hex, request=request)
     await job_store.add(job)
     job.event_broker.publish(_status_event(JobStatus.PENDING))
     job.task = asyncio.create_task(_run_download_job(job))
-    return DownloadResponse(job_id=job.job_id)
+    return DownloadResponse(job_id=job.job_id, history_hits=history_hits)
 
 
 @app.get("/api/downloads", response_model=list[JobInfo])
@@ -1104,6 +1255,19 @@ class MetaResponse(BaseModel):
     """Response describing runtime metadata such as version information."""
 
     version: str
+
+
+@app.get("/api/history")
+async def get_history(limit: int = Query(100, ge=1, le=10_000)) -> list[dict[str, Any]]:
+    """Return download history records newest-first.
+
+    Each record contains: job_id, url, album_id, outcome, files_total,
+    files_ok, files_not_ok, error, ts. The store is bounded by
+    ``HISTORY_MAX_RECORDS`` (default 5000); this endpoint returns up to
+    ``limit`` records (capped at 10000 by the Query validator).
+    """
+
+    return history_store.records(limit=limit)
 
 
 @app.get("/api/meta", response_model=MetaResponse)

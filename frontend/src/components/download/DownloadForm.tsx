@@ -137,6 +137,22 @@ export function DownloadForm({ settings, onJobStarted }: DownloadFormProps) {
       };
       const { data } = await api.post("/downloads", payload);
       onJobStarted(data.job_id);
+      // Non-blocking warning if any requested album was already downloaded.
+      const hits = data.history_hits ?? {};
+      const hitKeys = Object.keys(hits);
+      if (hitKeys.length > 0) {
+        const first = hits[hitKeys[0]];
+        toast({
+          title: "Previously downloaded",
+          description:
+            hitKeys.length === 1
+              ? `Album ${hitKeys[0]} was already downloaded on ${new Date(first.ts).toLocaleDateString()}`
+              : `${hitKeys.length} albums in this request were already downloaded`,
+          status: "warning",
+          duration: 6000,
+          isClosable: true,
+        });
+      }
       toast({
         title: "Download started",
         description: `Tracking job ${data.job_id}`,

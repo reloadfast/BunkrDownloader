@@ -14,6 +14,7 @@ import { OverallProgressCard } from "./components/download/OverallProgressCard";
 import { TaskList } from "./components/download/TaskList";
 import { LogPane } from "./components/logs/LogPane";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
+import { HistoryPanel } from "./components/history/HistoryPanel";
 import { usePersistentState } from "./hooks/usePersistentState";
 import { useActiveJob } from "./hooks/useActiveJob";
 import { api } from "./lib/api";
@@ -239,6 +240,7 @@ export default function App() {
       <Tabs variant="soft-rounded" colorScheme="blue">
         <TabList>
           <Tab>Download</Tab>
+          <Tab>History</Tab>
           <Tab>Settings</Tab>
         </TabList>
         <TabPanels>
@@ -252,6 +254,9 @@ export default function App() {
               <TaskList />
               <LogPane />
             </div>
+          </TabPanel>
+          <TabPanel px={0}>
+            <HistoryPanel />
           </TabPanel>
           <TabPanel px={0}>
             <SettingsPanel

@@ -167,6 +167,8 @@ You can configure the deployment by setting the following environment variables 
 | `JOB_TTL_HOURS` 🆕 | Terminal jobs (completed / failed / cancelled) older than this are evicted by the background reaper so long-running containers don't grow unbounded. | `24` |
 | `JOB_REAPER_INTERVAL_SECONDS` 🆕 | How often the reaper scans for stale terminal jobs. | `900` |
 | `BUNKR_SIGN_ALLOWED_HOSTS` 🆕 | Comma-separated allowlist of hosts the page-declared media signing endpoint may use (SSRF guard). A candidate matches when it equals an entry or is a subdomain of one, and only HTTPS is accepted. Override when Bunkr rotates its signing infrastructure off `cdn.cr`. | `cdn.cr` |
+| `HISTORY_PATH` 🆕 | Where the append-only download-history JSONL file lives. Defaults to next to `session.log` (persistent in the container). | *(next to session.log)* |
+| `HISTORY_MAX_RECORDS` 🆕 | Upper bound on retained history records (clamped 10–100000). Oldest records are trimmed when the cap is exceeded. | `5000` |
 
 Set `IMAGE_TAG` to a published semantic version (for example `1.2.3`) if you want to pin a specific release; otherwise `latest` is used.
 
@@ -232,6 +234,7 @@ python3 main.py [shared flags]
 - **Live log** – chronological events, retries, and skips with full timestamps.
 - **Resilient updates** – when a WebSocket drops (e.g. container restart) the UI polls `/api/downloads/{job}/events` until the socket reconnects.
 - **Re-attach on reload** – downloads are server-side tasks and keep running when the tab is closed; reopening the dashboard finds the newest running job, replays its history and resumes live progress.
+- **Download history** 🆕 – a History tab lists every processed URL with its outcome (completed / partial / failed / cancelled), file counts and error reason, persisted across restarts in `history.jsonl`. Re-requesting an album that already completed shows a non-blocking "previously downloaded" warning.
 - **Source shortcut** – in-app link to the GitHub repository for quick reference.
 - **Version badge** – header shows the semantic version embedded in the running container image.
 
