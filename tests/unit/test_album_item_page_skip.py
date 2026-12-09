@@ -58,7 +58,10 @@ def test_unloadable_item_page_is_skipped_and_album_continues(fake_live_manager, 
     # The skip was logged and its task row finished + hidden.
     skips = [d for e, d in fake_live_manager.logs if e == "Fetch failed"]
     assert skips == [f"Skipping {BAD_PAGE}: unable to load the album item page."]
-    assert (1, {"completed": 100, "advance": 0, "visible": False}) in fake_live_manager.task_updates
+    assert any(
+        d["completed"] == 100 and not d["visible"] and d["advance"] == 0
+        for _tid, d in fake_live_manager.task_updates
+    )
     assert fake_live_manager.overall["total"] == 3
 
 

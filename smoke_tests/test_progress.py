@@ -52,6 +52,8 @@ class FakeManager:  # pylint: disable=too-few-public-methods
         advance: int = 0,
         *,
         visible: bool = True,
+        bytes_done: int | None = None,  # pylint: disable=unused-argument
+        bytes_total: int | None = None,  # pylint: disable=unused-argument
     ) -> None:
         """Capture task updates so tests can assert on progression."""
         # We store both absolute and incremental updates so callers can inspect behaviour.

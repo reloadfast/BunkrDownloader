@@ -55,16 +55,27 @@ class FakeLiveManager:
         self._next_task_id += 1
         return task_id
 
-    def update_task(
+    def update_task(  # pylint: disable=too-many-arguments
         self,
         task_id: int,
-        completed: int | None = None,
+        completed: float | None = None,
         advance: int = 0,
         *,
         visible: bool = True,
+        bytes_done: int | None = None,
+        bytes_total: int | None = None,
     ) -> None:
         self.task_updates.append(
-            (task_id, {"completed": completed, "advance": advance, "visible": visible}),
+            (
+                task_id,
+                {
+                    "completed": completed,
+                    "advance": advance,
+                    "visible": visible,
+                    "bytes_done": bytes_done,
+                    "bytes_total": bytes_total,
+                },
+            ),
         )
 
     def update_log(self, *, event: str, details: str) -> None:

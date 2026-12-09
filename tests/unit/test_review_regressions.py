@@ -179,7 +179,10 @@ async def test_album_unresolved_link_finishes_task_without_download() -> None:
             self._next += 1
             return tid
 
-        def update_task(self, task_id, completed=None, advance=0, *, visible=True):
+        def update_task(  # pylint: disable=unused-argument,too-many-arguments
+            self, task_id, completed=None, advance=0, *, visible=True,
+            bytes_done=None, bytes_total=None,
+        ):
             self.task_updates.append(
                 (task_id, {"completed": completed, "visible": visible}),
             )

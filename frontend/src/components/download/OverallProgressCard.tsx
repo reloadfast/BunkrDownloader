@@ -1,6 +1,7 @@
 import { Surface } from "../primitives/Surface";
 import { GlassProgress } from "../primitives/GlassProgress";
-import { useJobError, useJobStatus, useOverall } from "../../lib/store";
+import { useJobError, useJobStatus, useOverall, useTaskByteTotals } from "../../lib/store";
+import { formatBytes, formatSpeed } from "../../lib/format";
 
 /**
  * Hero card showing the album-level progress bar, the description, and
@@ -10,6 +11,7 @@ export function OverallProgressCard() {
   const overall = useOverall();
   const status = useJobStatus();
   const error = useJobError();
+  const totals = useTaskByteTotals();
 
   if (!overall && status === "idle") {
     return (
@@ -70,6 +72,20 @@ export function OverallProgressCard() {
         large
         label={overall?.description ?? undefined}
       />
+      {totals.total > 0 && (
+        <p
+          className="tabular"
+          style={{
+            marginTop: "var(--space-2)",
+            marginBottom: 0,
+            fontSize: 12,
+            color: "var(--ink-muted)",
+          }}
+        >
+          {formatBytes(totals.done)} / {formatBytes(totals.total)} ·{" "}
+          {formatSpeed(totals.speed)} total
+        </p>
+      )}
       {error && (
         <p
           style={{

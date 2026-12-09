@@ -7,6 +7,12 @@ export interface TaskRow {
   label: string;
   completed: number;
   visible: boolean;
+  /** Bytes transferred so far; null until the size/progress is known. */
+  bytes_done?: number | null;
+  /** Total bytes of the file, when the server knows it. */
+  bytes_total?: number | null;
+  /** Smoothed transfer speed in bytes/second, web layer derived. */
+  speed_bps?: number | null;
 }
 
 export interface LogEntry {
@@ -230,6 +236,28 @@ export const useActiveTaskIds = () =>
 
 export const useTaskRow = (id: number) =>
   useJobStore((s) => s.tasks.get(id));
+
+/**
+ * Aggregate byte totals across visible tasks for the overall card:
+ * bytes done, bytes total (0 when unknown), and the summed speed of
+ * in-flight tasks only. useShallow keeps the selector reference-stable
+ * across renders with identical numbers.
+ */
+export const useTaskByteTotals = () =>
+  useJobStore(
+    useShallow((s) => {
+      let done = 0;
+      let total = 0;
+      let speed = 0;
+      for (const task of s.tasks.values()) {
+        if (!task.visible) continue;
+        done += task.bytes_done ?? 0;
+        total += task.bytes_total ?? 0;
+        if (task.speed_bps && task.completed < 100) speed += task.speed_bps;
+      }
+      return { done, total, speed };
+    }),
+  );
 
 export const useOverall = () => useJobStore((s) => s.overall);
 export const useJobStatus = () => useJobStore((s) => s.jobStatus);

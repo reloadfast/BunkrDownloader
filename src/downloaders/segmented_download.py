@@ -324,7 +324,12 @@ class SegmentedDownloader:  # pylint: disable=too-many-instance-attributes,too-f
             shown = round(pct, 1)
             if shown != self._last_pct or pct >= 100.0:
                 self._last_pct = shown
-                self.progress_manager.update_task(self.task, completed=pct)
+                self.progress_manager.update_task(
+                    self.task,
+                    completed=pct,
+                    bytes_done=self._total,
+                    bytes_total=size or None,
+                )
 
     def _check_stop(self) -> None:
         if self.cancel_event.is_set():

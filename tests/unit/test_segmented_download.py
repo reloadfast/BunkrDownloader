@@ -77,7 +77,10 @@ class _PM:  # minimal progress manager
         self.completed: list[float] = []
         self.logs: list[str] = []
 
-    def update_task(self, _task, completed=None, advance=0, visible=True):  # pylint: disable=unused-argument
+    def update_task(  # pylint: disable=unused-argument,too-many-arguments
+        self, _task, completed=None, advance=0, visible=True,
+        bytes_done=None, bytes_total=None,
+    ):
         if completed is not None:
             self.completed.append(completed)
 

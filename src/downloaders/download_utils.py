@@ -221,6 +221,8 @@ def _emit_progress(
         progress_manager.update_task(
             task,
             completed=min(100.0, (total_downloaded / file_size) * 100),
+            bytes_done=total_downloaded,
+            bytes_total=file_size,
         )
         return estimator
 
@@ -228,6 +230,7 @@ def _emit_progress(
     progress_manager.update_task(
         task,
         completed=estimator.update(total_downloaded),
+        bytes_done=total_downloaded,
     )
     return estimator
 
@@ -367,6 +370,8 @@ def save_file_with_progress(  # pylint: disable=too-many-locals,too-many-argumen
                             progress_manager.update_task(
                                 task,
                                 completed=min(100.0, (total_downloaded / file_size) * 100),
+                                bytes_done=total_downloaded,
+                                bytes_total=head_length,
                             )
 
             # Handle partial downloads caused by network interruptions. The task

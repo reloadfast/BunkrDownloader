@@ -10,6 +10,7 @@ import logging
 import os
 import secrets
 import threading
+import time
 from argparse import Namespace
 from collections import deque
 from contextlib import asynccontextmanager, nullcontext
@@ -375,6 +376,8 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._next_task_id = 0
         self._overall = {"description": None, "total": 0, "completed": 0}
         self._tasks: dict[int, dict[str, Any]] = {}
+        # task_id -> (last bytes_done, monotonic ts) for speed estimation.
+        self._speed_state: dict[int, tuple[int, float]] = {}
         self._started_at = datetime.now(timezone.utc)
         self._log_level = log_level.lower()
         # Per-URL outcome observation for the history store (web-layer only).
@@ -430,6 +433,9 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
             "completed": 0.0,
             "visible": True,
             "finished": False,
+            "bytes_done": None,
+            "bytes_total": None,
+            "speed_bps": None,
         }
 
         def _impl() -> None:
@@ -441,15 +447,21 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._run_in_loop(_impl)
         return task_id
 
-    def update_task(
+    def update_task(  # pylint: disable=too-many-arguments
         self,
         task_id: int,
-        completed: int | None = None,
+        completed: float | None = None,
         advance: int = 0,
         *,
         visible: bool = True,
+        bytes_done: int | None = None,
+        bytes_total: int | None = None,
     ) -> None:
         """Update an existing task's completion percentage and visibility.
+
+        ``bytes_done`` / ``bytes_total`` carry byte-level progress; the web
+        layer derives a smoothed transfer speed from successive ``bytes_done``
+        samples and ships all three in the task payload.
 
         The update is silently no-ops when nothing changed, preventing
         ``task_updated`` from spamming the wire with identical state. If the
@@ -468,7 +480,13 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
                 self._broker.loop.call_soon(_impl)
                 return
 
-            before = (task["completed"], task["visible"], task["finished"])
+            before = (
+                task["completed"],
+                task["visible"],
+                task["finished"],
+                task["bytes_done"],
+                task["speed_bps"],
+            )
 
             if completed is not None:
                 task["completed"] = float(completed)
@@ -476,6 +494,23 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
                 task["completed"] = min(100.0, task["completed"] + float(advance))
 
             task["visible"] = visible
+
+            if bytes_total is not None:
+                task["bytes_total"] = bytes_total
+            if bytes_done is not None:
+                prev = self._speed_state.get(task_id)
+                now = time.monotonic()
+                if prev is not None:
+                    prev_bytes, prev_ts = prev
+                    dt = now - prev_ts
+                    if dt > 0 and bytes_done >= prev_bytes:
+                        instant = (bytes_done - prev_bytes) / dt
+                        old = task["speed_bps"]
+                        task["speed_bps"] = (
+                            instant if old is None else 0.5 * old + 0.5 * instant
+                        )
+                self._speed_state[task_id] = (bytes_done, now)
+                task["bytes_done"] = bytes_done
 
             if task["completed"] >= 100.0 and not task["finished"]:
                 task["finished"] = True
@@ -491,7 +526,13 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
                         "completed": self._overall["completed"],
                     })
 
-            after = (task["completed"], task["visible"], task["finished"])
+            after = (
+                task["completed"],
+                task["visible"],
+                task["finished"],
+                task["bytes_done"],
+                task["speed_bps"],
+            )
             if before == after:
                 return
 
@@ -613,6 +654,9 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
             "label": task["label"],
             "completed": task["completed"],
             "visible": task["visible"],
+            "bytes_done": task.get("bytes_done"),
+            "bytes_total": task.get("bytes_total"),
+            "speed_bps": task.get("speed_bps"),
         }
 
     def _run_in_loop(self, callback: Callable[..., None], *args: Any) -> None:

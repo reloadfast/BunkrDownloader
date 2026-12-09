@@ -59,16 +59,25 @@ class LiveManager:
         """Call ProgressManager to add an individual task."""
         return self.progress_manager.add_task(current_task, total)
 
-    def update_task(
+    def update_task(  # pylint: disable=too-many-arguments
         self,
         task_id: int,
-        completed: int | None = None,
+        completed: float | None = None,
         advance: int = 0,
         *,
         visible: bool = True,
+        bytes_done: int | None = None,
+        bytes_total: int | None = None,
     ) -> None:
         """Call ProgressManager to update an individual task."""
-        self.progress_manager.update_task(task_id, completed, advance, visible=visible)
+        self.progress_manager.update_task(
+            task_id,
+            completed,
+            advance,
+            visible=visible,
+            bytes_done=bytes_done,
+            bytes_total=bytes_total,
+        )
 
     def update_log(self, *, event: str, details: str) -> None:
         """Log an event and refreshes the live display."""

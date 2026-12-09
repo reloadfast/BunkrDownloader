@@ -65,15 +65,22 @@ class ProgressManager:
         )
         return self.task_progress.add_task(task_description, total=total)
 
-    def update_task(
+    def update_task(  # pylint: disable=too-many-arguments
         self,
         task_id: int,
-        completed: int | None = None,
+        completed: float | None = None,
         advance: int = 0,
         *,
         visible: bool = True,
+        bytes_done: int | None = None,  # pylint: disable=unused-argument
+        bytes_total: int | None = None,  # pylint: disable=unused-argument
     ) -> None:
-        """Update the progress of an individual task and the overall progress."""
+        """Update the progress of an individual task and the overall progress.
+
+        ``bytes_done`` / ``bytes_total`` carry byte-level progress for the
+        web frontend; the Rich CLI renders percentages only, so they are
+        accepted for contract parity and dropped here.
+        """
         self.task_progress.update(
             task_id,
             completed=completed if completed is not None else None,

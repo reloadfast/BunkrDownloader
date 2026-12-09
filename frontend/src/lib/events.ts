@@ -27,6 +27,12 @@ export interface TaskPayload {
   label: string;
   completed: number;
   visible: boolean;
+  /** Bytes transferred so far; null until the size/progress is known. */
+  bytes_done?: number | null;
+  /** Total bytes of the file, when the server knows it. */
+  bytes_total?: number | null;
+  /** Smoothed transfer speed in bytes/second, web layer derived. */
+  speed_bps?: number | null;
 }
 
 export interface TaskCreatedEvent extends BaseEvent {
