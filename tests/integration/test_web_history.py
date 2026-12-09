@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from src.web import app as web_app
 from src.web.app import app as fastapi_app
 from src.web.history import history_store
 
@@ -33,7 +32,7 @@ class TestHistoryRecording:
     def test_successful_url_records_completed(self, tmp_path) -> None:
         """A URL that downloads fully produces an 'completed' record."""
 
-        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
             manager.add_overall_task("fake-album", num_tasks=1)
             task = manager.add_task(current_task=0)
             for pct in (25, 50, 75, 100):
@@ -61,7 +60,7 @@ class TestHistoryRecording:
     def test_failed_url_records_failed(self, tmp_path) -> None:
         """An exception from validate_and_download produces a 'failed' record."""
 
-        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
             raise RuntimeError("simulated fetch failure")
 
         with (
@@ -88,7 +87,7 @@ class TestHistoryRecording:
     def test_partial_url_records_partial(self, tmp_path) -> None:
         """A URL where some tasks are hidden (not_ok > 0) produces 'partial'."""
 
-        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
             manager.add_overall_task("fake-album", num_tasks=2)
             task1 = manager.add_task(current_task=0)
             task2 = manager.add_task(current_task=1)
@@ -122,7 +121,7 @@ class TestHistoryAPI:
     def test_history_endpoint_returns_records(self, tmp_path) -> None:
         """The endpoint serves persisted records."""
 
-        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
             manager.add_overall_task("album", num_tasks=1)
             task = manager.add_task(current_task=0)
             manager.update_task(task, completed=100)
@@ -148,7 +147,7 @@ class TestHistoryAPI:
     def test_history_limit_param(self, tmp_path) -> None:
         """The limit param caps the response."""
 
-        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
             manager.add_overall_task("album", num_tasks=1)
             task = manager.add_task(current_task=0)
             manager.update_task(task, completed=100)
@@ -177,7 +176,7 @@ class TestHistoryHits:
     def test_history_hits_on_resubmit(self, tmp_path) -> None:
         """Re-requesting an album that completed before includes a hit."""
 
-        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
             manager.add_overall_task("album", num_tasks=1)
             task = manager.add_task(current_task=0)
             manager.update_task(task, completed=100)
@@ -204,7 +203,7 @@ class TestHistoryHits:
     def test_no_history_hits_for_new_album(self, tmp_path) -> None:
         """A brand-new album has no history hits."""
 
-        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
             manager.add_overall_task("album", num_tasks=1)
             task = manager.add_task(current_task=0)
             manager.update_task(task, completed=100)

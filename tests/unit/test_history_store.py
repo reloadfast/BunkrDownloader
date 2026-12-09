@@ -1,17 +1,24 @@
-"""Unit tests for the download-history store (src/web/history.py)."""
+"""Unit tests for the download-history store (src/web/history.py).
+
+Test method names are the documentation; pylint's docstring check is
+silenced module-wide following the tests/conftest.py precedent.
+"""
+
+# pylint: disable=missing-function-docstring
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
 from src.web.history import (
+    DEFAULT_MAX_RECORDS,
     OUTCOME_COMPLETED,
     OUTCOME_FAILED,
     OUTCOME_PARTIAL,
     HistoryStore,
+    _resolve_max_records,
     album_key,
     build_record,
 )
@@ -191,10 +198,8 @@ class TestHistoryStore:
         monkeypatch.setenv("HISTORY_MAX_RECORDS", "10")
         # Can't easily test the clamping without a real file, but the resolver
         # should not raise on a valid env value
-        from src.web.history import _resolve_max_records
         assert _resolve_max_records() == 10
 
     def test_invalid_max_records_env_falls_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("HISTORY_MAX_RECORDS", "not-a-number")
-        from src.web.history import _resolve_max_records, DEFAULT_MAX_RECORDS
         assert _resolve_max_records() == DEFAULT_MAX_RECORDS
