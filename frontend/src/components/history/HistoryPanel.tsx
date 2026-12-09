@@ -57,7 +57,7 @@ export function HistoryPanel({ highlightAlbum, active = true }: HistoryPanelProp
   const refresh = () => {
     setLoading(true);
     void api
-      .get<HistoryRecord[]>("/history", { params: { limit: 200 } })
+      .get<HistoryRecord[]>("/history", { params: { limit: 100 } })
       .then(({ data }) => {
         setRecords(data ?? []);
       })
