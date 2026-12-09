@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## v0.18.2 (2026-12-09)
+
+### Documentation
+
+* docs: note the check_url_type SystemExit trap in CLAUDE.md ([`7b8bdaf`](https://github.com/reloadfast/BunkrDownloader/commit/7b8bdaf445012ca4d70b107e57ee1c34560312f4))
+
+### Fix
+
+* fix: check_url_type raises ValueError instead of sys.exit(1)
+
+Overriding the handoff&#39;s don&#39;t-touch-downloader constraint at the user&#39;s
+direction: sys.exit(1) from URL validation is a SystemExit, a BaseException
+that no &#39;except Exception&#39; arm catches — it killed the web event loop
+mid-batch and silently dropped every queued URL behind the bad one.
+check_url_type now raises ValueError with the same message (recoverable:
+the web layer records a failed/permanent history entry and continues);
+get_album_id&#39;s unreachable exit path is removed with it. The web layer&#39;s
+defensive except SystemExit arm stays for other exit callers (disk-space
+guard, python-version check). New tests pin the contract. ([`4591292`](https://github.com/reloadfast/BunkrDownloader/commit/459129265a55c86aea99817b32a96c5441b05e76))
+
 ## v0.18.1 (2026-12-09)
 
 ### Fix
