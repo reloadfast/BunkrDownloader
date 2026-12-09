@@ -8,11 +8,11 @@ export interface TaskRow {
   completed: number;
   visible: boolean;
   /** Bytes transferred so far; null until the size/progress is known. */
-  bytes_done?: number | null;
+  bytes_done: number | null;
   /** Total bytes of the file, when the server knows it. */
-  bytes_total?: number | null;
+  bytes_total: number | null;
   /** Smoothed transfer speed in bytes/second, web layer derived. */
-  speed_bps?: number | null;
+  speed_bps: number | null;
 }
 
 export interface LogEntry {
@@ -210,6 +210,11 @@ function upsertTask(tasks: Map<number, TaskRow>, payload: TaskPayload): void {
     label: payload.label,
     completed: clampPercent(payload.completed),
     visible: payload.visible !== false,
+    // Carry the byte-level fields through: dropping them here made every
+    // row render the "—" placeholders even though the wire carried them.
+    bytes_done: payload.bytes_done ?? null,
+    bytes_total: payload.bytes_total ?? null,
+    speed_bps: payload.speed_bps ?? null,
   });
 }
 
