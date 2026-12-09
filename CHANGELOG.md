@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## v0.18.1 (2026-12-09)
+
+### Fix
+
+* fix(web): survive SystemExit from check_url_type mid-batch
+
+check_url_type() calls sys.exit(1) on URL shapes it does not recognise
+(e.g. a pasted CDN direct link or host-only URL). SystemExit derives from
+BaseException, so the per-URL &#39;except Exception&#39; isolation missed it and
+the SystemExit propagated into the event loop, killing the job task, the
+WebSocket stream and the lifespan — silently dropping every queued URL of
+the batch. _process_urls_in_job now catches SystemExit per URL: it records
+a failed/permanent history entry, logs the reason, and lets the batch
+continue. Regression test: test_batch_survives_systemexit_url
+(sabotage-proven). ([`6da1747`](https://github.com/reloadfast/BunkrDownloader/commit/6da174722bdd7ad36137b424ad35687d5472475c))
+
+### Test
+
+* test: wrap over-long assert lines in the classify_reason tests
+
+CI&#39;s pylint gate flags C0301 at 100 columns; the two long assert strings
+exceeded it. Wrapped across lines. ([`dae8ffc`](https://github.com/reloadfast/BunkrDownloader/commit/dae8ffc1ea3a6bc2c1677d2f9e17e8cb5c9ef54b))
+
 ## v0.18.0 (2026-12-09)
 
 ### Feature
