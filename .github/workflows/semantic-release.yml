@@ -159,7 +159,10 @@ jobs:
   build-and-push:
     name: Build and push Docker image
     needs: release
-    if: needs.release.outputs.released == 'true' || github.event_name == 'workflow_dispatch'
+    # always() is required: on workflow_dispatch the release job is skipped,
+    # and skip-propagation from needs would otherwise suppress this job even
+    # though the condition below is true.
+    if: ${{ always() && (needs.release.outputs.released == 'true' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
