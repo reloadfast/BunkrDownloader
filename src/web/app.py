@@ -865,11 +865,12 @@ async def _process_urls_in_job(
             _record_history_url(job.job_id, url_str, OUTCOME_CANCELLED, manager)
             raise
         except SystemExit as exc:
-            # ``check_url_type`` calls ``sys.exit(1)`` on URL shapes it does
-            # not recognise, and SystemExit derives from BaseException — the
-            # ``Exception`` arm below never sees it. Without this arm a single
-            # malformed URL kills the event loop mid-batch (the WS stream and
-            # lifespan die with it), silently dropping every queued URL.
+            # Defence in depth: ``check_url_type`` now raises ValueError for
+            # unrecognised URL shapes, but other helpers may still call
+            # ``sys.exit`` (disk-space guard, python-version check). SystemExit
+            # derives from BaseException — an ``except Exception`` arm misses
+            # it, and letting it escape kills the event loop mid-batch (the WS
+            # stream and lifespan die with it), dropping every queued URL.
             failed += 1
             _record_history_url(
                 job.job_id, url_str, OUTCOME_FAILED, manager,

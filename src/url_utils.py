@@ -9,7 +9,6 @@ from __future__ import annotations
 import html
 import logging
 import re
-import sys
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlparse, urlunparse
 
@@ -44,20 +43,22 @@ def change_domain_to_cr(url: str, *, fallback_domain: str | None = None) -> str:
 
 
 def check_url_type(url: str) -> bool:
-    """Determine whether the provided URL corresponds to an album or a single file."""
-    try:
-        url_type = url.rstrip("/").split("/")[-2]
+    """Determine whether the provided URL corresponds to an album or a single file.
 
-    except IndexError:
-        log_message = f"Invalid URL format for: {url}"
-        logging.exception(log_message)
-
+    Raises ``ValueError`` for URL shapes that are not recognised. It used to
+    call ``sys.exit(1)``: a SystemExit escaping a web request thread kills
+    the whole event loop (taking every queued batch URL with it), and one
+    escaping a CLI batch silently drops the remainder. Raising keeps the
+    failure recoverable — the web layer records it per URL and continues.
+    """
+    parts = url.rstrip("/").split("/")
+    url_type = parts[-2] if len(parts) > 1 else ""
     if url_type in URL_TYPE_MAPPING:
         return URL_TYPE_MAPPING[url_type]
 
     log_message = f"Invalid URL format for: {url}. Unexpected URL type '{url_type}'."
     logging.warning(log_message)
-    sys.exit(1)
+    raise ValueError(log_message)
 
 
 def get_identifier(url: str, soup: BeautifulSoup | None = None) -> str:
@@ -83,14 +84,13 @@ def get_identifier(url: str, soup: BeautifulSoup | None = None) -> str:
 
 
 def get_album_id(url: str) -> str:
-    """Extract the album or video ID from the provided URL."""
-    try:
-        return url.rstrip("/").split("/")[-1]
+    """Extract the album or video ID from the provided URL.
 
-    except IndexError:
-        log_message = f"Invalid URL format for: {url}"
-        logging.exception(log_message)
-        sys.exit(1)
+    ``split`` always yields at least one element, so this cannot fail on
+    input; the former ``sys.exit(1)`` fallback is gone with the raise-based
+    :func:`check_url_type` contract.
+    """
+    return url.rstrip("/").split("/")[-1]
 
 
 def get_media_slug(url: str, soup: BeautifulSoup) -> str:

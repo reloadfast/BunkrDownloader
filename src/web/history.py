@@ -113,8 +113,9 @@ def album_key(url: str) -> str:
 
     Mirrors what ``src.url_utils.get_album_id`` produces (the last path
     segment) without going through :func:`~src.url_utils.check_url_type`,
-    which calls ``sys.exit(1)`` on unexpected shapes and must never run on
-    user-supplied input in a request thread. Query strings and fragments are
+    which raises ``ValueError`` on unexpected shapes (it used to call
+    ``sys.exit(1)``; exit codes must never run on user-supplied input in
+    request threads). Query strings and fragments are
     ignored so the same album reached via different CDN hosts collapses to one
     key; unparseable input degrades to the raw string.
     """
