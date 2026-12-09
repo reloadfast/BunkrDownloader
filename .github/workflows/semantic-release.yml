@@ -4,10 +4,19 @@ on:
   push:
     branches:
       - main
+  # Manual trigger: rebuild the Docker image for an already-released tag
+  # (e.g. after a transient release-job failure left the image unbuilt).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to (re)build the Docker image for, e.g. v0.20.1'
+        required: true
+        type: string
 
 jobs:
   release:
     name: Semantic release
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -15,10 +24,12 @@ jobs:
       pull-requests: write
       id-token: write
     outputs:
-      released: ${{ steps.run_semantic_release.outputs.released }}
-      version: ${{ steps.run_semantic_release.outputs.version }}
-      build_sha: ${{ steps.run_semantic_release.outputs.build_sha }}
-      tag: ${{ steps.run_semantic_release.outputs.tag }}
+      # The recover step re-publishes the same outputs when semantic-release
+      # died on the known-transient GitHub tag-push rejection (see below).
+      released: ${{ steps.run_semantic_release.outputs.released || steps.recover.outputs.released }}
+      version: ${{ steps.run_semantic_release.outputs.version || steps.recover.outputs.version }}
+      build_sha: ${{ steps.run_semantic_release.outputs.build_sha || steps.recover.outputs.build_sha }}
+      tag: ${{ steps.run_semantic_release.outputs.tag || steps.recover.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -56,6 +67,9 @@ jobs:
 
       - name: Run semantic-release
         id: run_semantic_release
+        # A failure here is only tolerated if the recover step below can prove
+        # it was the known-transient tag-push rejection; otherwise it exits 1.
+        continue-on-error: true
         env:
           # python-semantic-release uses GH_TOKEN for both the API calls
           # (creating the GitHub release) and the underlying ``git push``
@@ -89,10 +103,63 @@ jobs:
             echo "tag=" >> "$GITHUB_OUTPUT"
           fi
 
+      # GitHub intermittently rejects the tag push from the runner with
+      # "remote: fatal: --stdin requires a git repository / (missing
+      # necessary objects)" even though the version commit pushed fine.
+      # semantic-release creates the tag locally before pushing and dies
+      # raising GitPushError, so the release is left half-done: commit on
+      # main, no tag, no GitHub release, and build-and-push skipped.
+      # Recover exactly that state: retry the tag push, recreate the
+      # release, and re-publish the job outputs so the image still builds.
+      - name: Recover transient tag-push rejection
+        id: recover
+        if: steps.run_semantic_release.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          tag=$(git describe --tags --exact-match HEAD 2>/dev/null || true)
+          if [ -z "$tag" ]; then
+            echo "::error::semantic-release failed and no tag exists at HEAD - not the transient tag-push rejection." >&2
+            exit 1
+          fi
+          echo "semantic-release failed after creating ${tag} locally; retrying the push."
+
+          pushed=0
+          for attempt in 1 2 3 4 5; do
+            if git push origin "refs/tags/${tag}"; then
+              pushed=1
+              break
+            fi
+            sleep $((attempt * 2))
+          done
+          if [ "$pushed" -ne 1 ]; then
+            echo "::error::Tag ${tag} was rejected by GitHub after 5 attempts." >&2
+            exit 1
+          fi
+
+          # semantic-release died before creating the GitHub release; recreate
+          # it from the CHANGELOG section it had already written (headings
+          # shifted down one level to match the other releases' body format).
+          if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            git show HEAD:CHANGELOG.md | awk -v v="$tag" '
+              index($0, "## " v " ") == 1 {keep=1; sub(/^## /, "# "); print; next}
+              /^## v/ {keep=0}
+              keep {sub(/^### /, "## "); print}' > /tmp/release-notes.md
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" \
+              --title "$tag" --notes-file /tmp/release-notes.md
+          fi
+
+          echo "released=true" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "build_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build-and-push:
     name: Build and push Docker image
     needs: release
-    if: needs.release.outputs.released == 'true'
+    if: needs.release.outputs.released == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -101,8 +168,10 @@ jobs:
     env:
       REGISTRY: ghcr.io
       IMAGE_NAME: ${{ github.repository }}
-      RELEASE_TAG: ${{ needs.release.outputs.tag }}
-      BUILD_SHA: ${{ needs.release.outputs.build_sha }}
+      # On workflow_dispatch the release job is skipped, so fall back to the
+      # manually supplied tag input (checkout accepts a tag name as a ref).
+      RELEASE_TAG: ${{ needs.release.outputs.tag || inputs.tag }}
+      BUILD_SHA: ${{ needs.release.outputs.build_sha || inputs.tag }}
     steps:
       - name: Checkout released commit
         uses: actions/checkout@v4
