@@ -42,6 +42,56 @@ Rich CLI + web dashboard for grabbing albums and files from Bunkr with resilient
 
 ## Latest Release Updates
 
+**v0.20.2** — December 2026
+
+- **Fix: history byte-level progress fields** — `upsertTask` in the frontend store now carries `bytes_done`/`bytes_total`/`speed_bps` through the task-row rebuild; previously these fields were silently dropped, leaving the overall progress card stuck at zero bytes even while individual files downloaded correctly.
+- **CI: recover transient tag-push rejection** — GitHub's tag API intermittently fails with `--stdin requires a git repository`; the release workflow now retries the tag push, recreates the GitHub release from the CHANGELOG, and re-publishes job outputs so the Docker image build proceeds.
+- **CI: `always()` on dispatch build** — the Docker image build job now runs even when the version-bump job is skipped, so `workflow_dispatch` with a tag input can rebuild an image for an existing release.
+
+**v0.20.1** — December 2026
+
+- **Fix: underlying transport errors reach history** — `MediaDownloader` records the last `RequestException` per file and appends it to failure log details, so the web history's Error column shows the real cause (`ReadTimeout`, `503`, `Connection reset`, …) instead of a bare event name. `classify_reason` learned the failure-event vocabulary (`retry`/`retries`/`503`/`429`/`rate limit`/`eof`/`broken pipe`/`ssl`), so those rows classify as `transient` instead of `unknown`.
+
+**v0.20.0** — December 2026
+
+- **Byte-level progress and transfer speed** — the download pipeline now carries `bytes_done`/`bytes_total` through the manager contract; the web layer derives a smoothed `speed_bps` per task. The frontend shows per-row done/total bytes and speed, and the overall card aggregates bytes plus summed in-flight speed.
+
+**v0.19.1** — December 2026
+
+- **Fix: cap history view at 100 records** — the History panel now requests the same window as the endpoint default (100), preventing oversized responses. Retention stays bounded by `HISTORY_MAX_RECORDS`.
+
+**v0.19.0** — December 2026
+
+- **Auto-refresh History tab** — the History table polls `GET /api/history` every 5 s while the tab is visible (hidden tabs never poll) and gains a manual refresh button. New records appear as each URL finishes without a page reload.
+
+**v0.18.2** — December 2026
+
+- **Fix: `check_url_type` raises `ValueError`** — the old `sys.exit(1)` on unrecognised URL shapes was a `SystemExit` (a `BaseException`) that no `except Exception` arm caught; one malformed URL killed the web event loop mid-batch. Now raises `ValueError` (recoverable; the web layer records it per URL and continues).
+
+**v0.18.1** — December 2026
+
+- **Fix: survive `SystemExit` mid-batch** — `_process_urls_in_job` now catches `SystemExit` per URL: records a failed/permanent history entry, logs the reason, and lets the batch continue. Regression test: `test_batch_survives_systemexit_url` (sabotage-proven).
+
+**v0.18.0** — December 2026
+
+- **History: failure classification and retry** — failed/partial history records now carry the raw exception message and a classified reason: `permanent` (404/410/gone), `transient` (timeouts, connection resets — worth retrying), or `unknown`. History table gains a *Why* column and per-row retry buttons plus a "Retry all failed/partial" header button.
+
+**v0.17.3** — December 2026
+
+- **Fix: replace Vite template favicon** — `frontend/index.html` linked `/vite.svg` which never existed in the build; added `frontend/public/favicon.svg` (a download-arrow glyph).
+
+**v0.17.2** — December 2026
+
+- **Fix: per-URL failure isolation** — a URL that raises mid-batch used to abandon every URL after it; now `_process_urls_in_job` catches per-URL, records the history entry, logs the failure, and continues; the job ends FAILED only after the whole batch has run.
+
+**v0.17.1** — December 2026
+
+- **Fix: `Cache-Control: no-cache` on HTML** — Starlette's `StaticFiles` sends no cache headers, so browsers applied heuristic freshness to `index.html` and kept serving the stale app shell after an image update. Only the HTML entry point needs revalidation; hashed asset URLs are content-addressed.
+
+**v0.17.0** — December 2026
+
+- **Persistent download history** — new History tab in the web dashboard: per-album/per-URL status visibility (completed/partial/failed/cancelled), failure classification, retry actions, and "already downloaded" warnings. Append-only JSONL store (`HISTORY_PATH` env), bounded by `HISTORY_MAX_RECORDS`. `GET /api/history` endpoint; `POST /api/downloads` response gains `history_hits`.
+
 **v0.16.1** — October 2026
 
 - **One dead item page no longer kills the album.** An item page that cannot be loaded (404, 5xx, timeout) used to raise out of the album run, failing the whole job and abandoning the files still in flight. It is now skipped like an unresolvable link: logged as *Fetch failed*, its row hidden, and the rest of the album, including the final retry pass, continues.
