@@ -226,6 +226,50 @@ class TestHistoryHits:
             # Should be empty for a first-time album
             assert data["history_hits"] == {}
 
+    def test_batch_survives_systemexit_url(self, tmp_path) -> None:
+        """A URL that makes check_url_type sys.exit(1) must not kill the loop.
+
+        SystemExit derives from BaseException, so an ``except Exception`` arm
+        misses it; without a dedicated arm the whole event loop (and every
+        queued URL) dies mid-batch.
+        """
+
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
+            if "badshape" in str(url):
+                raise SystemExit(1)
+            manager.add_overall_task("album", num_tasks=1)
+            task = manager.add_task(current_task=0)
+            manager.update_task(task, completed=100)
+
+        urls = [
+            "https://bunkr.test/a/one",
+            "https://cdn9.bunkr.ru/badshape.jpg",
+            "https://bunkr.test/a/three",
+        ]
+        with (
+            patch("src.web.app.validate_and_download", side_effect=_fake_validate),
+            patch("src.web.app.get_bunkr_status_cached", return_value={}),
+            patch.dict("os.environ", {"HISTORY_PATH": str(tmp_path / "h.jsonl")}),
+            TestClient(fastapi_app) as client,
+        ):
+            resp = client.post("/api/downloads", json={"urls": urls})
+            job_id = resp.json()["job_id"]
+
+            status = ""
+            for _ in range(40):
+                status = client.get(f"/api/downloads/{job_id}").json()["status"]
+                if status in ("failed", "completed", "cancelled"):
+                    break
+                time.sleep(0.05)
+            assert status == "failed"
+
+            records = history_store.records(limit=10)
+            by_album = {r["album_id"]: r for r in records}
+            assert by_album["one"]["outcome"] == "completed"
+            assert by_album["three"]["outcome"] == "completed"
+            assert by_album["badshape.jpg"]["outcome"] == "failed"
+            assert by_album["badshape.jpg"]["reason"] == "permanent"
+
     def test_batch_continues_past_mid_batch_failure(self, tmp_path) -> None:
         """A raising URL must not abandon the rest of the batch.
 

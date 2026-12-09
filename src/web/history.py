@@ -43,7 +43,9 @@ REASON_PERMANENT = "permanent"
 REASON_TRANSIENT = "transient"
 REASON_UNKNOWN = "unknown"
 
-_PERMANENT_MARKERS = ("404", "410", "not found", "gone", "no longer exists")
+_PERMANENT_MARKERS = (
+    "404", "410", "not found", "gone", "no longer exists", "invalid url format",
+)
 _TRANSIENT_MARKERS = (
     "timed out", "timeout", "connection", "reset", "refused",
     "temporary", "unavailable", "maintenance",

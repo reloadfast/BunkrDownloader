@@ -864,6 +864,21 @@ async def _process_urls_in_job(
         except asyncio.CancelledError:
             _record_history_url(job.job_id, url_str, OUTCOME_CANCELLED, manager)
             raise
+        except SystemExit as exc:
+            # ``check_url_type`` calls ``sys.exit(1)`` on URL shapes it does
+            # not recognise, and SystemExit derives from BaseException — the
+            # ``Exception`` arm below never sees it. Without this arm a single
+            # malformed URL kills the event loop mid-batch (the WS stream and
+            # lifespan die with it), silently dropping every queued URL.
+            failed += 1
+            _record_history_url(
+                job.job_id, url_str, OUTCOME_FAILED, manager,
+                error=f"Invalid URL format rejected by check_url_type (SystemExit {exc.code})",
+            )
+            manager.update_log(
+                event="Download failed",
+                details=f"{url_str}: invalid URL format",
+            )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             failed += 1
             _record_history_url(
