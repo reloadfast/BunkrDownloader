@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## v0.17.3 (2026-12-09)
+
+### Fix
+
+* fix(frontend): replace the Vite template favicon with a real one
+
+frontend/index.html linked /vite.svg, which never existed in the build
+(output), so every page load logged a 404. Add frontend/public/favicon.svg
+(a download-arrow glyph) and point the link at it; Vite copies public/
+into dist verbatim. ([`25ec601`](https://github.com/reloadfast/BunkrDownloader/commit/25ec6019376c95c68bd7c1a74f5ec669640598d1))
+
 ## v0.17.2 (2026-12-09)
 
 ### Fix
