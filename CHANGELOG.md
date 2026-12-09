@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v0.17.2 (2026-12-09)
+
+### Fix
+
+* fix(web): isolate per-URL failures so a batch always progresses
+
+A URL that raises mid-batch used to abandon every URL after it: the
+exception propagated out of the job loop and the job ended FAILED with
+the remainder never attempted. The preference is that a batch progresses
+to its last URL, so _process_urls_in_job now catches per-URL, records the
+history entry, logs the failure, and continues; the job ends FAILED only
+after the whole batch has run (error: &#39;N of M URL(s) failed&#39;).
+Cancellation still propagates so resumable partials stay on disk.
+
+Regression test: test_batch_continues_past_mid_batch_failure (sabotage-
+proven: fails with the old stop-the-batch behaviour). ([`f2e98d6`](https://github.com/reloadfast/BunkrDownloader/commit/f2e98d6f7dd65f8137ba4cead40fee19a550b439))
+
 ## v0.17.1 (2026-12-09)
 
 ### Fix
