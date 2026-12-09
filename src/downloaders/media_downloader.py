@@ -111,6 +111,9 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         self._probe_failed = False      # the current _remote was synthesised from a manifest
         self._refreshes = 0
         self._resets = 0
+        # Last transport error seen for this file, surfaced in the failure log
+        # events so the web history's Why/Error columns carry a real cause.
+        self._last_error: str | None = None
 
     def _caps(self) -> TransferSettings:
         """Return the job's resolved transfer settings."""
@@ -698,6 +701,7 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         self, req_err: RequestException, attempt: int,
     ) -> bool:
         """Handle exceptions during the request and manages retries."""
+        self._last_error = f"{type(req_err).__name__}: {req_err}"[:300]
         is_server_down = (
             req_err.response is None
             or req_err.response.status_code == HTTPStatus.SERVER_DOWN
@@ -853,6 +857,12 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         self.live_manager.update_log(event="Request error", details=str(req_err))
         return False
 
+    def _last_error_suffix(self) -> str:
+        """Append the last transport error to failure-log details, if any."""
+        if not self._last_error:
+            return ""
+        return f" Last error: {self._last_error}"
+
     def _handle_failed_download(
         self, *, is_final_attempt: bool, cancelled: bool = False,
     ) -> dict | None:
@@ -872,8 +882,11 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         if not is_final_attempt:
             self.live_manager.update_log(
                 event="Exceeded retry attempts",
-                details=f"Max retries reached for {self.download_info.filename}. "
-                "It will be retried one more time after all other tasks.",
+                details=(
+                    f"Max retries reached for {self.download_info.filename}. "
+                    "It will be retried one more time after all other tasks."
+                    + self._last_error_suffix()
+                ),
             )
             return {
                 "id": self.download_info.task,
@@ -888,8 +901,11 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
 
         self.live_manager.update_log(
             event="Download failed",
-            details=f"Failed to download {self.download_info.filename}. "
-            "Check the log file.",
+            details=(
+                f"Failed to download {self.download_info.filename}. "
+                "Check the log file."
+                + self._last_error_suffix()
+            ),
         )
         self.live_manager.update_task(self.download_info.task, visible=False)
         return None

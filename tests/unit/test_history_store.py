@@ -234,3 +234,17 @@ class TestClassifyReason:
 
     def test_permanent_wins_over_transient_markers(self) -> None:
         assert classify_reason("404 Not Found after connection reset") == "permanent"
+
+    def test_retry_exhaustion_event_is_transient(self) -> None:
+        assert classify_reason("Exceeded retry attempts") == "transient"
+
+    def test_captured_timeout_text_is_transient(self) -> None:
+        assert classify_reason(
+            "Failed to download x.mp4. Check the log file. "
+            "Last error: ReadTimeout: Read timed out. (read timeout=10)",
+        ) == "transient"
+
+    def test_captured_503_text_is_transient(self) -> None:
+        assert classify_reason(
+            "Last error: HTTPError: 503 Server Error for url",
+        ) == "transient"

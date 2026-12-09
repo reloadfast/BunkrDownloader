@@ -133,3 +133,23 @@ def test_maintenance_emits_structured_event(
 
     events = [evt for evt, _ in fake_live_manager.logs]
     assert "Maintenance detected" in events, fake_live_manager.logs
+
+
+def test_failure_logs_carry_last_error(fake_live_manager, tmp_path: Path) -> None:
+    """The terminal failure events embed the transport error for the history columns."""
+
+    downloader = _make_downloader(fake_live_manager, tmp_path, status_check=False)
+    downloader._handle_request_exception(  # pylint: disable=protected-access
+        _fake_request_exception(None),
+        attempt=0,
+    )
+
+    downloader._handle_failed_download(is_final_attempt=True)  # pylint: disable=protected-access
+    failed = [d for e, d in fake_live_manager.logs if e == "Download failed"]
+    assert failed, fake_live_manager.logs
+    assert "Last error: RequestException" in failed[0]
+
+    downloader._handle_failed_download(is_final_attempt=False)  # pylint: disable=protected-access
+    retries = [d for e, d in fake_live_manager.logs if e == "Exceeded retry attempts"]
+    assert retries, fake_live_manager.logs
+    assert "Last error: RequestException" in retries[0]

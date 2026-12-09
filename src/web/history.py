@@ -49,6 +49,11 @@ _PERMANENT_MARKERS = (
 _TRANSIENT_MARKERS = (
     "timed out", "timeout", "connection", "reset", "refused",
     "temporary", "unavailable", "maintenance",
+    # Failure-event vocabulary: retry exhaustion and CDN throttling are by
+    # definition worth another attempt; the real exception text captured by
+    # the downloader (ReadTimeout/503/429/...) lands here too.
+    "retry", "retries", "503", "429", "rate limit",
+    "eof", "broken pipe", "ssl", "certificate",
 )
 
 
