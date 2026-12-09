@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## v0.19.0 (2026-12-09)
+
+### Feature
+
+* feat(web): auto-refresh and manual refresh for the History tab
+
+The History table only updated on a full page reload. It now polls
+GET /api/history every 5s while the History tab is the visible one
+(controlled Tabs in App.tsx pass an &#39;active&#39; prop, so a hidden tab
+never polls) and gains a refresh IconButton next to the retry controls.
+New records appear as each URL finishes without touching the app shell. ([`827022b`](https://github.com/reloadfast/BunkrDownloader/commit/827022b2124477aed9cf0034dde08c630cc7b08b))
+
 ## v0.18.2 (2026-12-09)
 
 ### Documentation
