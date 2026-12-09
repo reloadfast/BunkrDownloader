@@ -1,5 +1,38 @@
 # CHANGELOG
 
+## v0.20.2 (2026-12-09)
+
+### Ci
+
+* ci: use always() so dispatch runs the build job past needs skip-propagation ([`edec067`](https://github.com/reloadfast/BunkrDownloader/commit/edec067c4023fac16fdf0170764170b56f9ab693))
+
+* ci: recover transient tag-push rejection and allow dispatch image rebuild
+
+GitHub intermittently rejects the runner&#39;s tag push with
+&#39;remote: fatal: --stdin requires a git repository / (missing
+necessary objects)&#39;, leaving the version commit on main but no tag,
+no GitHub release and no Docker image (v0.20.1 hit this).
+
+- add a recover step that retries the tag push when semantic-release
+  died after creating the tag locally, recreates the GitHub release
+  from the CHANGELOG section, and re-publishes the job outputs so
+  build-and-push still runs
+- add workflow_dispatch with a tag input so an image can be rebuilt
+  for an existing tag without fabricating a new release ([`20c5963`](https://github.com/reloadfast/BunkrDownloader/commit/20c5963ad7edac63bf86f2aa8d80266f78b846a7))
+
+### Fix
+
+* fix(web): carry byte-level task fields through the store upsert
+
+upsertTask rebuilt each task object with only id/label/completed/visible,
+silently dropping bytes_done/bytes_total/speed_bps from every task_updated
+envelope before any component saw them. The wire carried the fields (the
+backend and its integration test were correct), TaskRow rendered its
+placeholders, and the overall card&#39;s byte totals stayed at zero.
+
+Copy the three fields in upsertTask and make them required on the TaskRow
+interface so a future drop fails tsc instead of shipping. ([`850ccee`](https://github.com/reloadfast/BunkrDownloader/commit/850ccee6edf4e378298a5ac74770ac77ae219edd))
+
 ## v0.20.1 (2026-12-09)
 
 ### Fix
