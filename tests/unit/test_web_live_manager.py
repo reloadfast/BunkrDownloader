@@ -101,6 +101,45 @@ async def test_update_task_retries_when_registration_pending() -> None:
 
 
 @pytest.mark.asyncio
+async def test_task_outcome_summary_is_scoped_per_url() -> None:
+    """History counts must not leak across URLs of one batch job.
+
+    Regression: ``task_outcome_summary`` used to scan the manager's whole
+    ``_tasks`` dict, so every record after the first hidden task in a job
+    inherited that task's ``not_ok`` count and was classified 'partial'
+    forever — the user saw a wall of 'unknown partial' rows.
+    """
+
+    broker = JobEventBroker()
+    broker.bind(asyncio.get_running_loop())
+    mgr = WebLiveManager(broker)
+
+    # URL 1: two tasks, one hidden (failure/skip).
+    first = mgr.add_task(current_task=0)
+    second = mgr.add_task(current_task=1)
+    mgr.update_task(first, completed=100)
+    mgr.update_task(second, completed=0, visible=False)
+    await asyncio.sleep(0.02)
+
+    summary = mgr.task_outcome_summary()
+    assert summary["total"] == 2
+    assert summary["ok"] == 1
+    assert summary["not_ok"] == 1
+
+    # URL 2: after the per-URL reset, one clean task — the hidden task from
+    # URL 1 must not count towards this URL's record.
+    mgr.reset_failure_observation()
+    third = mgr.add_task(current_task=0)
+    mgr.update_task(third, completed=100)
+    await asyncio.sleep(0.02)
+
+    summary = mgr.task_outcome_summary()
+    assert summary["total"] == 1
+    assert summary["ok"] == 1
+    assert summary["not_ok"] == 0
+
+
+@pytest.mark.asyncio
 async def test_update_maintenance_publishes_structured_envelope() -> None:
     """Structured maintenance events keep the subdomain / count fields intact."""
 

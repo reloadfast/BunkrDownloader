@@ -270,6 +270,50 @@ class TestHistoryHits:
             assert by_album["badshape.jpg"]["outcome"] == "failed"
             assert by_album["badshape.jpg"]["reason"] == "permanent"
 
+    def test_batch_history_scopes_counts_per_url(self, tmp_path) -> None:
+        """Hidden tasks from one URL must not mark later URLs 'partial'.
+
+        Regression: the outcome summary used to scan every task seen since the
+        job started, so a single hidden task made ALL subsequent records of a
+        batch 'partial' with a cumulative files_total (the 'wall of unknown
+        partials' the user reported).
+        """
+
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
+            manager.add_overall_task("fake-album", num_tasks=2)
+            task1 = manager.add_task(current_task=0)
+            task2 = manager.add_task(current_task=1)
+            if "bad" in str(url):
+                manager.update_task(task1, completed=100)
+                manager.update_task(task2, completed=0, visible=False)
+                manager.update_log(event="Download failed", details="simulated")
+            else:
+                manager.update_task(task1, completed=100)
+                manager.update_task(task2, completed=100)
+
+        urls = [
+            "https://bunkr.test/a/bad",
+            "https://bunkr.test/a/good",
+        ]
+        with (
+            patch("src.web.app.validate_and_download", side_effect=_fake_validate),
+            patch("src.web.app.get_bunkr_status_cached", return_value={}),
+            patch.dict("os.environ", {"HISTORY_PATH": str(tmp_path / "h.jsonl")}),
+            TestClient(fastapi_app) as client,
+        ):
+            client.post("/api/downloads", json={"urls": urls})
+            time.sleep(0.3)
+
+            records = history_store.records(limit=10)
+            by_album = {r["album_id"]: r for r in records}
+            assert by_album["bad"]["outcome"] == "partial"
+            assert by_album["bad"]["files_not_ok"] == 1
+            # The clean URL after it must NOT inherit the hidden task: its own
+            # record is per-URL, so it completes with zero not_ok.
+            assert by_album["good"]["outcome"] == "completed"
+            assert by_album["good"]["files_not_ok"] == 0
+            assert by_album["good"]["files_total"] == 2
+
     def test_batch_continues_past_mid_batch_failure(self, tmp_path) -> None:
         """A raising URL must not abandon the rest of the batch.
 

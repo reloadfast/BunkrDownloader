@@ -381,10 +381,11 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._started_at = datetime.now(timezone.utc)
         self._log_level = log_level.lower()
         # Per-URL outcome observation for the history store (web-layer only).
-        # ``_url_outcomes`` maps url -> outcome string for URLs processed by
-        # this manager instance; populated by _record_url_outcome() after each
-        # validate_and_download() call returns (success or exception).
-        self._url_outcomes: dict[str, str] = {}
+        # ``_url_task_floor`` is the task-id watermark set by
+        # reset_failure_observation() before each URL of a batch: task counts
+        # only include tasks created at or above it, so one URL's hidden tasks
+        # never leak into the next URL's history record.
+        self._url_task_floor = 0
         self._failure_events = 0
         self._failure_details: list[str] = []
         # Mirror the CLI boot message so behaviour stays consistent.
@@ -558,8 +559,15 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._run_in_loop(self._broker.publish, payload)
 
     def reset_failure_observation(self) -> None:
-        """Clear the failure counters before observing the next URL."""
+        """Scope outcome observation to the next URL of the job.
 
+        Clears the failure-event counters and raises the task-id watermark so
+        :meth:`task_outcome_summary` only counts tasks created from now on —
+        history records are per-URL, never cumulative across a batch.
+        """
+
+        with self._task_id_lock:
+            self._url_task_floor = self._next_task_id
         self._failure_events = 0
         self._failure_details = []
 
@@ -569,18 +577,24 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         return list(dict.fromkeys(self._failure_details))
 
     def task_outcome_summary(self) -> dict[str, int]:
-        """Return per-task outcome counts observed so far (web layer only).
+        """Return per-task outcome counts for the current URL (web layer only).
 
-        ``total`` counts every task seen; ``ok`` counts tasks that reached
-        100% while still visible (a successful download), ``not_ok`` counts
-        tasks the pipeline hid (failure, skip-because-exists, maintenance).
-        ``reasons`` is the count of failure-ish log events seen.
+        Only tasks created at or above the watermark set by
+        :meth:`reset_failure_observation` are counted, so each history record
+        reflects one URL — not every task seen since the job started.
+        ``total`` counts every task seen for this URL; ``ok`` counts tasks
+        that reached 100% while still visible (a successful download),
+        ``not_ok`` counts tasks the pipeline hid (failure, skip-because-exists,
+        maintenance). ``reasons`` is the count of failure-ish log events seen.
         """
 
+        floor = self._url_task_floor
         total = 0
         ok = 0
         not_ok = 0
         for task in self._tasks.values():
+            if task["id"] < floor:
+                continue
             total += 1
             if task.get("finished") and task.get("visible", True):
                 ok += 1
