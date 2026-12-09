@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v0.18.0 (2026-12-09)
+
+### Feature
+
+* feat(web): classify history failures and add retry-from-history
+
+Failed/partial history records now carry the raw exception message and a
+classified reason: permanent (404/410/gone — the URL no longer exists),
+transient (timeouts, connection resets — worth retrying), or unknown.
+Partial records list the failure event names observed for that URL.
+
+History table gains a Why column (permanent/transient/unknown badge) and
+retry actions: a per-row retry button on failed/partial rows plus a
+&#39;Retry all failed/partial&#39; header button. Retry re-submits the URLs
+through the normal POST /api/downloads path, so per-URL isolation,
+history recording and progress tracking all apply unchanged. ([`525712d`](https://github.com/reloadfast/BunkrDownloader/commit/525712debc1441bef8bc4521126cd970f777cb90))
+
 ## v0.17.3 (2026-12-09)
 
 ### Fix
