@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Tab,
   TabList,
@@ -18,7 +18,8 @@ import { HistoryPanel } from "./components/history/HistoryPanel";
 import { usePersistentState } from "./hooks/usePersistentState";
 import { useActiveJob } from "./hooks/useActiveJob";
 import { api } from "./lib/api";
-import { useJobId, useJobStore } from "./lib/store";
+import type { HistoryRecord } from "./lib/history";
+import { useJobId, useJobStore, useJobStatus } from "./lib/store";
 
 interface AppSettings {
   logLevel: "debug" | "info" | "warning" | "error";
@@ -86,6 +87,13 @@ interface RunningJob {
 // without needless round-trips.
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
+/** Job statuses that mean "the batch will not produce more results". */
+const TERMINAL_JOB_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
 /**
  * Top-level composition — thin shell that wires the store, the active-job
  * connection, and the Chakra Tabs that switch between Download and
@@ -108,6 +116,9 @@ export default function App() {
   const toast = useToast();
   const job = useActiveJob();
   const jobId = useJobId();
+  const jobStatus = useJobStatus();
+  // Fires the batch-summary toast exactly once per job.
+  const summarizedJobId = useRef<string | null>(null);
 
   useEffect(() => {
     void api.get("/meta").then(({ data }) => {
@@ -211,6 +222,39 @@ export default function App() {
     const id = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, []);
+
+  // When a job reaches a terminal status, summarise its per-URL outcomes in
+  // one toast. Without a signal the user cannot tell which pasted URLs
+  // completed; the History tab holds the per-URL rows and retry buttons.
+  useEffect(() => {
+    if (!jobId || !TERMINAL_JOB_STATUSES.has(jobStatus)) return;
+    if (summarizedJobId.current === jobId) return;
+    summarizedJobId.current = jobId;
+    void api
+      .get<HistoryRecord[]>("/history", { params: { limit: 1000 } })
+      .then(({ data }) => {
+        const recs = (data ?? []).filter((r) => r.job_id === jobId);
+        if (!recs.length) return;
+        const counts = new Map<string, number>();
+        for (const rec of recs) counts.set(rec.outcome, (counts.get(rec.outcome) ?? 0) + 1);
+        const parts = (["completed", "partial", "failed", "cancelled"] as const)
+          .filter((outcome) => counts.get(outcome))
+          .map((outcome) => `${counts.get(outcome) ?? 0} ${outcome}`);
+        const needsAttention = (counts.get("failed") ?? 0) + (counts.get("cancelled") ?? 0);
+        toast({
+          title: recs.length > 1
+            ? `Batch finished: ${parts.join(", ")}`
+            : `Download ${recs[0].outcome}`,
+          description: recs.length > 1
+            ? "Per-URL results and retry buttons are in the History tab."
+            : undefined,
+          status: needsAttention > 0 ? "warning" : "success",
+          duration: 12000,
+          isClosable: true,
+        });
+      })
+      .catch(() => void 0);
+  }, [jobId, jobStatus, toast]);
 
   const handleStop = async () => {
     if (!jobId || isStopping) return;

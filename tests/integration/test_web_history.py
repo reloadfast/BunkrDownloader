@@ -120,6 +120,72 @@ class TestHistoryRecording:
             # Partial records list the failure event names that occurred.
             assert "Download error" in (record["error"] or "")
 
+    def test_skipped_because_exists_records_completed(self, tmp_path) -> None:
+        """Re-running an album whose files all exist records 'completed'.
+
+        Regression: skip-because-exists tasks are hidden by the pipeline and
+        hidden tasks counted as ``not_ok``, so a retry of an already-complete
+        album could never record 'completed' — it stayed 'partial' forever
+        with reason 'unknown'.
+        """
+
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
+            manager.add_overall_task("fake-album", num_tasks=2)
+            task1 = manager.add_task(current_task=0)
+            task2 = manager.add_task(current_task=1)
+            # Exactly what MediaDownloader._skip_file_download does for an
+            # existing file: "Skipped download" log + hidden 100% task.
+            for task in (task1, task2):
+                manager.update_log(event="Skipped download", details="already downloaded")
+                manager.update_task(task, completed=100, visible=False)
+
+        with (
+            patch("src.web.app.validate_and_download", side_effect=_fake_validate),
+            patch("src.web.app.get_bunkr_status_cached", return_value={}),
+            patch.dict("os.environ", {"HISTORY_PATH": str(tmp_path / "h.jsonl")}),
+            TestClient(fastapi_app) as client,
+        ):
+            client.post("/api/downloads", json={"urls": ["https://bunkr.test/a/done"]})
+            time.sleep(0.3)
+
+            records = history_store.records(limit=10)
+            assert len(records) >= 1
+            record = records[0]
+            assert record["outcome"] == "completed"
+            assert record["files_ok"] == 2
+            assert record["files_not_ok"] == 0
+            # No error message -> no failure to classify -> no reason badge.
+            assert record["reason"] is None
+
+    def test_mixed_fresh_download_and_skip_records_completed(self, tmp_path) -> None:
+        """Fresh downloads plus skip-because-exists files still record 'completed'."""
+
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
+            manager.add_overall_task("fake-album", num_tasks=2)
+            fresh = manager.add_task(current_task=0)
+            existing = manager.add_task(current_task=1)
+            # Fresh download: visible task reaching 100%.
+            manager.update_task(fresh, completed=100)
+            # Already-on-disk file: hidden skip task + log event.
+            manager.update_log(event="Skipped download", details="already downloaded")
+            manager.update_task(existing, completed=100, visible=False)
+
+        with (
+            patch("src.web.app.validate_and_download", side_effect=_fake_validate),
+            patch("src.web.app.get_bunkr_status_cached", return_value={}),
+            patch.dict("os.environ", {"HISTORY_PATH": str(tmp_path / "h.jsonl")}),
+            TestClient(fastapi_app) as client,
+        ):
+            client.post("/api/downloads", json={"urls": ["https://bunkr.test/a/mixed"]})
+            time.sleep(0.3)
+
+            records = history_store.records(limit=10)
+            assert len(records) >= 1
+            record = records[0]
+            assert record["outcome"] == "completed"
+            assert record["files_ok"] == 2
+            assert record["files_not_ok"] == 0
+
 
 class TestHistoryAPI:
     """GET /api/history returns records newest-first."""

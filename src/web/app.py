@@ -336,6 +336,12 @@ class JobEventBroker:
 #: Log events that mean "this URL did not fully download" — used to build the
 #: per-record ``error`` snippet for the history store. Kept in the web layer
 #: only: nothing in the download pipeline imports this set.
+#:
+#: Deliberately absent: ``Skipped download`` — a file that already exists on
+#: disk is in its desired state, not a failure. It is counted separately by
+#: ``WebLiveManager.skipped_file_count`` and folded into ``files_ok`` by
+#: ``_outcome_file_counts``; counting it here made every retry of an
+#: already-complete album land as "partial" forever.
 _FAILURE_LOG_EVENTS = frozenset({
     "Fetch failed",
     "Download failed",
@@ -345,7 +351,6 @@ _FAILURE_LOG_EVENTS = frozenset({
     "No response",
     "Server error",
     "Exceeded retry attempts",
-    "Skipped download",
     "Non-operational subdomain",
     "Insufficient disk space",
     "Download stopped",
@@ -388,6 +393,10 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
         self._url_task_floor = 0
         self._failure_events = 0
         self._failure_details: list[str] = []
+        # "Skipped download" events seen for the current URL: files that
+        # already existed on disk. Not failures — history records count them
+        # as ok (see ``_outcome_file_counts``). Reset per URL.
+        self._skipped_files = 0
         # Mirror the CLI boot message so behaviour stays consistent.
         self.update_log(event="Script started", details="The script has started execution.")
         self.update_log(
@@ -555,6 +564,10 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
             self._failure_events += 1
             if len(self._failure_details) < _MAX_HISTORY_ERROR_DETAILS:
                 self._failure_details.append(event)
+        if event == "Skipped download":
+            # Already-downloaded file: desired state, tracked per URL and
+            # counted as ok in history records — never as a failure.
+            self._skipped_files += 1
         payload = {"type": "log", "event": event, "details": details}
         self._run_in_loop(self._broker.publish, payload)
 
@@ -570,11 +583,22 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
             self._url_task_floor = self._next_task_id
         self._failure_events = 0
         self._failure_details = []
+        self._skipped_files = 0
 
     def failure_reasons(self) -> list[str]:
         """Return the distinct failure event names observed for one URL."""
 
         return list(dict.fromkeys(self._failure_details))
+
+    def skipped_file_count(self) -> int:
+        """Return skip-because-exists events observed for the current URL.
+
+        A ``Skipped download`` event means the file was already on disk — the
+        desired end state — so history outcome counts treat it as ok, never
+        as a failure. Scoped per URL by :meth:`reset_failure_observation`.
+        """
+
+        return self._skipped_files
 
     def task_outcome_summary(self) -> dict[str, int]:
         """Return per-task outcome counts for the current URL (web layer only).
@@ -853,6 +877,21 @@ def _build_namespace(url: str, request: DownloadRequest) -> Namespace:
     )
 
 
+def _outcome_file_counts(manager: WebLiveManager) -> tuple[int, int]:
+    """Return ``(files_ok, files_not_ok)`` for the URL under observation.
+
+    ``files_ok`` counts every file that reached its desired state: downloaded
+    this run *or* skipped because it already existed on disk. Skip-because-
+    exists tasks are hidden by the pipeline like failure tasks, but they are
+    not failures — counting them as ``not_ok`` made every retry of an
+    already-complete album land as "partial" forever.
+    """
+
+    summary = manager.task_outcome_summary()
+    skipped = manager.skipped_file_count()
+    return summary["ok"] + skipped, max(0, summary["not_ok"] - skipped)
+
+
 def _record_history_url(
     job_id: str,
     url: str,
@@ -864,6 +903,7 @@ def _record_history_url(
 
     try:
         summary = manager.task_outcome_summary()
+        files_ok, files_not_ok = _outcome_file_counts(manager)
         reasons = manager.failure_reasons()
         if error is None and reasons:
             error = ", ".join(reasons)
@@ -872,10 +912,12 @@ def _record_history_url(
             url=url,
             outcome=outcome,
             files_total=summary["total"],
-            files_ok=summary["ok"],
-            files_not_ok=summary["not_ok"],
+            files_ok=files_ok,
+            files_not_ok=files_not_ok,
             error=error,
-            reason=classify_reason(error),
+            # No error message -> no failure to classify. Labelling clean
+            # records "unknown" made successful rows look suspicious.
+            reason=classify_reason(error) if error else None,
         )
         history_store.append(record)
     except Exception:  # pylint: disable=broad-exception-caught
@@ -915,8 +957,8 @@ async def _process_urls_in_job(
                 bunkr_status, url_str, manager, args=args,
                 transfer_context=transfer_context,
             )
-            summary = manager.task_outcome_summary()
-            outcome = OUTCOME_PARTIAL if summary["not_ok"] > 0 else OUTCOME_COMPLETED
+            _, files_not_ok = _outcome_file_counts(manager)
+            outcome = OUTCOME_PARTIAL if files_not_ok > 0 else OUTCOME_COMPLETED
             _record_history_url(job.job_id, url_str, outcome, manager)
             manager.log_debug(event="Debug", details=f"Completed download for {url_obj}")
         except asyncio.CancelledError:

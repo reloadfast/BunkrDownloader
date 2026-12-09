@@ -164,3 +164,37 @@ async def test_update_maintenance_publishes_structured_envelope() -> None:
     assert payload["subdomain"] == "Cdn13"
     assert payload["affected_files_count"] == 7
     assert payload["status"] == "Maintenance"
+
+
+@pytest.mark.asyncio
+async def test_skipped_file_count_is_tracked_and_reset_per_url() -> None:
+    """Skip-because-exists events are counted per URL and reset with the batch.
+
+    Regression: files already on disk were logged as "Skipped download" and
+    counted as failure-ish events, so re-running a complete album always
+    recorded 'partial' in the history.
+    """
+
+    broker = JobEventBroker()
+    broker.bind(asyncio.get_running_loop())
+    mgr = WebLiveManager(broker)
+    mgr.add_overall_task("album", 2)
+    first = mgr.add_task(current_task=0)
+    second = mgr.add_task(current_task=1)
+    await asyncio.sleep(0.02)
+
+    # The MediaDownloader skip path: hidden task at 100% + log event.
+    for task in (first, second):
+        mgr.update_log(event="Skipped download", details="already downloaded")
+        mgr.update_task(task, completed=100, visible=False)
+    await asyncio.sleep(0.02)
+
+    assert mgr.skipped_file_count() == 2
+    # Skips are hidden tasks, so the raw summary counts them as not_ok; the
+    # web layer folds them back into ok via ``_outcome_file_counts``.
+    assert mgr.task_outcome_summary()["not_ok"] == 2
+    # Skip events are NOT failure events: no failure reasons accumulate.
+    assert not mgr.failure_reasons()
+
+    mgr.reset_failure_observation()
+    assert mgr.skipped_file_count() == 0

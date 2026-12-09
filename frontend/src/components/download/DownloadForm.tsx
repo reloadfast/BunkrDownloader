@@ -137,6 +137,10 @@ export function DownloadForm({ settings, onJobStarted }: DownloadFormProps) {
       };
       const { data } = await api.post("/downloads", payload);
       onJobStarted(data.job_id);
+      // The batch is queued: clear the textarea so the form returns to a
+      // clean state (mirrors the batch CLI clearing URLs.txt). Per-URL
+      // results land in the History tab as each URL finishes.
+      setForm((prev) => ({ ...prev, urls: "" }));
       // Non-blocking warning if any requested album was already downloaded.
       const hits = data.history_hits ?? {};
       const hitKeys = Object.keys(hits);

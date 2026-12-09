@@ -153,10 +153,11 @@ def build_record(  # pylint: disable=too-many-arguments
 
     ``job_id``/``url``/``album_id``/``outcome``/``files_total``/``files_ok``/
     ``files_not_ok``/``error``/``reason``/``ts``. ``files_ok`` counts files
-    whose task reached 100% while still visible; ``files_not_ok`` counts tasks
-    hidden by the pipeline (failure, skip-because-exists, or maintenance).
-    ``reason`` classifies failures as permanent/transient/unknown (see
-    :func:`classify_reason`); ``error`` carries the raw message.
+    in their desired state: downloaded this run or skipped because they
+    already existed on disk; ``files_not_ok`` counts tasks the pipeline hid
+    as failures (fetch failure, maintenance). ``reason`` classifies failures
+    as permanent/transient/unknown (see :func:`classify_reason`) and is
+    ``None`` when ``error`` is; ``error`` carries the raw message.
     """
 
     return {
