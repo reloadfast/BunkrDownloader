@@ -99,6 +99,7 @@ export default function App() {
   // Settings saved by an older build lack the Transfer fields; fill them in.
   const settings: AppSettings = { ...DEFAULT_SETTINGS, ...storedSettings };
   const [appVersion, setAppVersion] = useState("dev");
+  const [tabIndex, setTabIndex] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo>({
     latestVersion: null,
     updateAvailable: false,
@@ -237,7 +238,7 @@ export default function App() {
         onRefresh={job.refresh}
       />
 
-      <Tabs variant="soft-rounded" colorScheme="blue">
+      <Tabs variant="soft-rounded" colorScheme="blue" index={tabIndex} onChange={setTabIndex}>
         <TabList>
           <Tab>Download</Tab>
           <Tab>History</Tab>
@@ -256,7 +257,7 @@ export default function App() {
             </div>
           </TabPanel>
           <TabPanel px={0}>
-            <HistoryPanel />
+            <HistoryPanel active={tabIndex === 1} />
           </TabPanel>
           <TabPanel px={0}>
             <SettingsPanel

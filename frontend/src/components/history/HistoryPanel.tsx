@@ -25,7 +25,14 @@ import { StatusPill } from "../primitives/StatusPill";
 interface HistoryPanelProps {
   /** Optional: when set, the panel highlights records for this album. */
   highlightAlbum?: string;
+  /**
+   * Whether the panel is the visible tab. Polling only runs while visible so
+   * a hidden History tab never hammers /api/history.
+   */
+  active?: boolean;
 }
+
+const POLL_INTERVAL_MS = 5000;
 
 const REASON_COLOR: Record<string, string> = {
   permanent: "red",
@@ -41,7 +48,7 @@ const REASON_COLOR: Record<string, string> = {
  * path, so a retried batch behaves exactly like a fresh paste: per-URL
  * isolation, history recording, and progress tracking all apply.
  */
-export function HistoryPanel({ highlightAlbum }: HistoryPanelProps) {
+export function HistoryPanel({ highlightAlbum, active = true }: HistoryPanelProps) {
   const [records, setRecords] = useState<HistoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -63,6 +70,17 @@ export function HistoryPanel({ highlightAlbum }: HistoryPanelProps) {
   };
 
   useEffect(refresh, [highlightAlbum]);
+
+  // Auto-refresh while the History tab is the visible one: new records land
+  // server-side as each URL finishes, so the table fills in on its own.
+  useEffect(() => {
+    if (!active) return undefined;
+    refresh();
+    const timer = setInterval(refresh, POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+    // refresh is recreated per render but only closes over stable pieces.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   const retryUrls = async (urls: string[]) => {
     const unique = Array.from(new Set(urls));
@@ -98,7 +116,14 @@ export function HistoryPanel({ highlightAlbum }: HistoryPanelProps) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
       {retryable.length > 0 && (
-        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-2)" }}>
+          <IconButton
+            aria-label="Refresh history"
+            size="sm"
+            variant="outline"
+            icon={<FiRefreshCw />}
+            onClick={refresh}
+          />
           <Button
             size="sm"
             colorScheme="orange"
@@ -107,6 +132,17 @@ export function HistoryPanel({ highlightAlbum }: HistoryPanelProps) {
           >
             Retry all failed/partial ({retryable.length})
           </Button>
+        </div>
+      )}
+      {retryable.length === 0 && (
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <IconButton
+            aria-label="Refresh history"
+            size="sm"
+            variant="outline"
+            icon={<FiRefreshCw />}
+            onClick={refresh}
+          />
         </div>
       )}
       <Table variant="simple" size="sm">
