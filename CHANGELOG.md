@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## v0.20.1 (2026-12-09)
+
+### Fix
+
+* fix: carry the underlying transport error into failure logs and history
+
+MediaDownloader now records the last RequestException per file and appends
+it to the &#39;Download failed&#39; / &#39;Exceeded retry attempts&#39; log details, so the
+web history&#39;s Error column shows the real cause (ReadTimeout, 503, ...)
+instead of a bare event name. classify_reason learned the failure-event
+vocabulary (retry/retries/503/429/rate limit/eof/broken pipe/ssl), so
+those rows classify as transient instead of unknown; 404/410 text still
+wins as permanent. Tests pin both the log suffix and the classification. ([`8b10f46`](https://github.com/reloadfast/BunkrDownloader/commit/8b10f46ad3820888c3e0338358ad0d209d2eede1))
+
 ## v0.20.0 (2026-12-09)
 
 ### Feature
