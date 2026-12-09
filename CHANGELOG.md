@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## v0.19.1 (2026-12-09)
+
+### Fix
+
+* fix(web): cap the history view at 100 records
+
+The panel fetched 200 rows at a time; the endpoint default is already 100.
+Request the same window so the table shows the newest 100. Retention stays
+bounded by HISTORY_MAX_RECORDS (default 5000, clamped 10..100000), which
+trims the JSONL mirror on every append. ([`c5b8eda`](https://github.com/reloadfast/BunkrDownloader/commit/c5b8eda05c534e5f2a71e62a46ebeaa5adb23530))
+
 ## v0.19.0 (2026-12-09)
 
 ### Feature
