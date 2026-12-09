@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v0.20.0 (2026-12-09)
+
+### Feature
+
+* feat(web): byte-level progress and transfer speed in the progress UI
+
+The downloaders already know file sizes and bytes written but collapse
+them to a percentage before the manager contract. The contract now carries
+bytes_done/bytes_total (keyword-only, accepted by all four manager
+implementations) and the web layer derives a smoothed speed_bps (EWMA over
+successive samples) per task. Task payloads ship all three; the frontend
+shows per-row &#39;done / total&#39; and speed columns, and the overall card
+aggregates bytes done/total plus the summed in-flight speed.
+
+Also widens the completed parameter to float (emitters pass fractional
+percentages) and fixes the test stubs&#39; signatures to match the contract. ([`b42a995`](https://github.com/reloadfast/BunkrDownloader/commit/b42a995f84027c9e92cb434b9d5dc6b7015a570d))
+
 ## v0.19.1 (2026-12-09)
 
 ### Fix
