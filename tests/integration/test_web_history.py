@@ -219,3 +219,49 @@ class TestHistoryHits:
             assert "history_hits" in data
             # Should be empty for a first-time album
             assert data["history_hits"] == {}
+
+    def test_batch_continues_past_mid_batch_failure(self, tmp_path) -> None:
+        """A raising URL must not abandon the rest of the batch.
+
+        The user's preference is that a batch always progresses to its last
+        URL: one hard-failing URL in the middle still leaves the URLs after
+        it attempted and recorded.
+        """
+
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
+            if "bad" in str(url):
+                raise RuntimeError("simulated mid-batch failure")
+            manager.add_overall_task("album", num_tasks=1)
+            task = manager.add_task(current_task=0)
+            manager.update_task(task, completed=100)
+
+        urls = [
+            "https://bunkr.test/a/one",
+            "https://bunkr.test/a/bad",
+            "https://bunkr.test/a/three",
+        ]
+        with (
+            patch("src.web.app.validate_and_download", side_effect=_fake_validate),
+            patch("src.web.app.get_bunkr_status_cached", return_value={}),
+            patch.dict("os.environ", {"HISTORY_PATH": str(tmp_path / "h.jsonl")}),
+            TestClient(fastapi_app) as client,
+        ):
+            resp = client.post("/api/downloads", json={"urls": urls})
+            job_id = resp.json()["job_id"]
+
+            # Wait for the job to reach a terminal status.
+            status = ""
+            for _ in range(40):
+                status = client.get(f"/api/downloads/{job_id}").json()["status"]
+                if status in ("failed", "completed", "cancelled"):
+                    break
+                time.sleep(0.05)
+            assert status == "failed", "job with a failed URL must end failed"
+
+            records = history_store.records(limit=10)
+            by_album = {r["album_id"]: r for r in records}
+            # All three URLs were attempted: the two good ones completed and
+            # the bad one failed — the batch did not stop at the failure.
+            assert by_album["one"]["outcome"] == "completed"
+            assert by_album["three"]["outcome"] == "completed"
+            assert by_album["bad"]["outcome"] == "failed"

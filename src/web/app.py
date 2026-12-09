@@ -824,9 +824,16 @@ async def _process_urls_in_job(
     manager: WebLiveManager,
     bunkr_status: dict[str, str],
     transfer_context: Any,  # TransferContext
-) -> None:
-    """Process all URLs in a download job, recording history for each."""
+) -> int:
+    """Process every URL of the job; return how many hard-failed.
 
+    Per-URL isolation: one URL raising must not abandon the rest of the
+    batch — the user's preference is that a batch always progresses to its
+    last URL. Cancellation is *not* a per-URL failure: it propagates so the
+    job ends cancelled and resumable partials stay on disk.
+    """
+
+    failed = 0
     for index, url_obj in enumerate(job.request.urls, start=1):
         url_str = str(url_obj)
         if len(job.request.urls) > 1:
@@ -851,9 +858,11 @@ async def _process_urls_in_job(
         except asyncio.CancelledError:
             _record_history_url(job.job_id, url_str, OUTCOME_CANCELLED, manager)
             raise
-        except Exception:  # pylint: disable=broad-exception-caught
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            failed += 1
             _record_history_url(job.job_id, url_str, OUTCOME_FAILED, manager)
-            raise
+            manager.update_log(event="Download failed", details=f"{url_str}: {exc}")
+    return failed
 
 
 async def _run_download_job(job: Job) -> None:
@@ -893,11 +902,20 @@ async def _run_download_job(job: Job) -> None:
             event="Debug",
             details=f"Fetched bunkr status for {len(bunkr_status)} hosts",
         )
-        await _process_urls_in_job(job, manager, bunkr_status, transfer_context)
-
+        failed_urls = await _process_urls_in_job(
+            job, manager, bunkr_status, transfer_context,
+        )
         manager.stop()
-        job.status = JobStatus.COMPLETED
-        job.event_broker.publish(_status_event(JobStatus.COMPLETED))
+        if failed_urls:
+            # Every URL was still attempted (per-URL isolation); the job only
+            # ends FAILED once the whole batch has run.
+            job.status = JobStatus.FAILED
+            job.error = f"{failed_urls} of {len(job.request.urls)} URL(s) failed"
+            manager.update_log(event="Download failed", details=job.error)
+            job.event_broker.publish(_status_event(JobStatus.FAILED, job.error))
+        else:
+            job.status = JobStatus.COMPLETED
+            job.event_broker.publish(_status_event(JobStatus.COMPLETED))
 
     except asyncio.CancelledError as cancel_err:
         logger.info("Download job %s cancelled", job.job_id)
