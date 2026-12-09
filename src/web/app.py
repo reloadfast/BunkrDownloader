@@ -20,7 +20,16 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, Query
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, AnyHttpUrl
@@ -1002,6 +1011,22 @@ else:
     _cors_kwargs["allow_origins"] = []
     _cors_kwargs["allow_origin_regex"] = ALLOWED_ORIGIN_REGEX
 app.add_middleware(CORSMiddleware, **_cors_kwargs)
+
+
+@app.middleware("http")
+async def _html_no_cache(request: Request, call_next):  # pylint: disable=unused-argument
+    """Force revalidation of HTML responses (the SPA shell).
+
+    Starlette's ``StaticFiles`` sends no ``Cache-Control``, so browsers apply
+    heuristic freshness to ``index.html`` and keep serving a stale app shell
+    (old hashed JS chunks) after an image update. Hashed asset URLs are
+    content-addressed, so only the HTML entry point needs revalidation.
+    """
+
+    response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.get("/api/settings/defaults")
