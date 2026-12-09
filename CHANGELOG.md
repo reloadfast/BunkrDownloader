@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## v0.17.1 (2026-12-09)
+
+### Fix
+
+* fix(web): send Cache-Control no-cache on HTML responses
+
+Starlette&#39;s StaticFiles sends no Cache-Control, so browsers apply
+heuristic freshness to index.html and keep serving the stale app shell
+(old hashed JS chunks) after an image update — the History tab was
+invisible this way on v0.17.0. Hashed asset URLs are content-addressed,
+so only the HTML entry point needs revalidation. ([`d2f25fd`](https://github.com/reloadfast/BunkrDownloader/commit/d2f25fd0bc272a599fff5f0d98aa8c4abfb3d8fb))
+
+### Test
+
+* test: fix pylint findings in the history test files
+
+CI lints git-tracked files; the local gate ran before these were staged.
+Silences missing-function-docstring module-wide (conftest precedent),
+hoists private imports to toplevel, drops the unused json/web_app
+imports, disables unused-argument on the fake validate signatures, and
+adds the missing final newlines. ([`acefdd2`](https://github.com/reloadfast/BunkrDownloader/commit/acefdd2dc7c3ea869898923e53ccda6e244cfdd5))
+
 ## v0.17.0 (2026-12-09)
 
 ### Feature
