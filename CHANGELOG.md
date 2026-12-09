@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## v0.20.3 (2026-12-09)
+
+### Documentation
+
+* docs: record per-URL history scoping and refresh release notes
+
+CLAUDE.md: the Download-history bullet now documents the _url_task_floor
+watermark as load-bearing; the version gotcha says v0.20.x instead of
+the stale v0.12.x. README: &#39;Latest Release Updates&#39; was 12 versions
+behind (led with v0.16.1); added v0.17.0-v0.20.2 entries, newest on top. ([`866221a`](https://github.com/reloadfast/BunkrDownloader/commit/866221a660c1f3af869247a270778b6e2976588a))
+
+* docs: note the store upsertTask field-copy trap in CLAUDE.md ([`eaaf7ee`](https://github.com/reloadfast/BunkrDownloader/commit/eaaf7eeac8851a0becb35a60f91b51d67b30338f))
+
+### Fix
+
+* fix(web): scope history outcome counts per URL
+
+task_outcome_summary() scanned the manager&#39;s whole _tasks dict, but one
+WebLiveManager serves every URL of a batch job and only the failure-event
+counters were reset per URL. The first hidden task of a job (404, skip-
+because-exists, maintenance) therefore leaked into every later record:
+the History tab filled with false &#39;Partial/unknown&#39; rows whose files_total
+climbed monotonically across the batch (the user&#39;s report: 1/9 -&gt; 87/97
+with a pinned &#39;(10 failed)&#39;).
+
+reset_failure_observation() now also raises a task-id watermark
+(_url_task_floor, under the existing id lock) and the summary skips tasks
+below it, so each record reflects exactly one URL. Pinned by a unit test
+and an integration regression test, both sabotage-proven. ([`a96d8b6`](https://github.com/reloadfast/BunkrDownloader/commit/a96d8b6455952fa7f0476786e8de2b05d876ad69))
+
 ## v0.20.2 (2026-12-09)
 
 ### Ci
