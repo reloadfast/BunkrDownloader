@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## v0.21.0 (2026-12-10)
+
+### Feature
+
+* feat(web): URL paste-log tab with paginated history endpoint
+
+Adds a &#39;URL History&#39; tab to the dashboard showing every URL submitted
+through POST /api/downloads, independent of download outcomes.
+
+Backend: src/web/url_history.py (UrlPasteStore, bounded JSONL at
+URL_HISTORY_PATH, capped by URL_HISTORY_MAX_RECORDS) backs
+GET /api/url-history (page/per_page, newest-first). Paste records are
+best-effort: a broken store never fails the request.
+
+Frontend: UrlHistoryPanel polls while the tab is visible; the download
+form tracks submitted URLs as pending and only drops a textarea line
+once the outcome history records &#39;completed&#39; for that exact job+URL,
+so failed/partial/cancelled URLs stay for retry.
+
+Also fixes UrlPasteStore._resolve_path/_resolve_max ignoring the
+constructor path/max_records overrides, so tests get isolation.
+Compose files forward the new env knobs; docs updated. ([`c1038b8`](https://github.com/reloadfast/BunkrDownloader/commit/c1038b8cc1b0a887cf3d46d1e80af06a832e7ad4))
+
 ## v0.20.4 (2026-12-09)
 
 ### Documentation
