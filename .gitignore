@@ -164,6 +164,7 @@ frontend/.DS_Store
 Downloads/
 logs/
 history.jsonl
+url_history.jsonl
 
 # PyCharm
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can

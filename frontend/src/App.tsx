@@ -15,6 +15,7 @@ import { TaskList } from "./components/download/TaskList";
 import { LogPane } from "./components/logs/LogPane";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { HistoryPanel } from "./components/history/HistoryPanel";
+import { UrlHistoryPanel } from "./components/history/UrlHistoryPanel";
 import { usePersistentState } from "./hooks/usePersistentState";
 import { useActiveJob } from "./hooks/useActiveJob";
 import { api } from "./lib/api";
@@ -286,6 +287,7 @@ export default function App() {
         <TabList>
           <Tab>Download</Tab>
           <Tab>History</Tab>
+          <Tab>URL History</Tab>
           <Tab>Settings</Tab>
         </TabList>
         <TabPanels>
@@ -302,6 +304,9 @@ export default function App() {
           </TabPanel>
           <TabPanel px={0}>
             <HistoryPanel active={tabIndex === 1} />
+          </TabPanel>
+          <TabPanel px={0}>
+            <UrlHistoryPanel active={tabIndex === 2} />
           </TabPanel>
           <TabPanel px={0}>
             <SettingsPanel

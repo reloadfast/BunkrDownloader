@@ -19,6 +19,7 @@ import { api } from "../../lib/api";
 import { parseList, parseUrls, optionalTrimmed } from "../../lib/util";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import { useJobStore } from "../../lib/store";
+import type { HistoryRecord } from "../../lib/history";
 
 interface Settings {
   logLevel: "debug" | "info" | "warning" | "error";
@@ -52,6 +53,35 @@ const EMPTY_FORM: FormState = {
   disableDiskCheck: false,
 };
 
+/** Cap on tracked pending URLs so localStorage can't grow without bound. */
+const PENDING_URL_CAP = 5000;
+
+/** How often to check the history store for completed submissions. */
+const PENDING_POLL_MS = 5000;
+
+/** Pending entries older than this stop being tracked, so an abandoned
+ *  job (server restart, permanently-failed URLs) can't keep the poller —
+ *  and the localStorage mirror — alive forever. */
+const PENDING_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** One submitted URL awaiting its outcome. ``job_id``+``url`` is the exact
+ *  key used to match history records, so re-submits never cross-talk. */
+interface PendingEntry {
+  job_id: string;
+  url: string;
+  /** Submit time (ISO); kept for debugging, not used for matching. */
+  ts: string;
+}
+
+const pendingKey = (jobId: string, url: string): string => `${jobId}\u0000${url}`;
+
+/** Remove textarea lines whose trimmed value is in ``done``. */
+function dropLines(value: string, done: Set<string>): string {
+  const lines = value.split(/\r?\n/);
+  const kept = lines.filter((line) => !done.has(line.trim()));
+  return kept.length === lines.length ? value : kept.join("\n");
+}
+
 interface DownloadFormProps {
   settings: Settings;
   onJobStarted: (jobId: string) => void;
@@ -63,6 +93,13 @@ interface DownloadFormProps {
  */
 export function DownloadForm({ settings, onJobStarted }: DownloadFormProps) {
   const [form, setForm] = usePersistentState<FormState>("bunkrdownloader:form", EMPTY_FORM);
+  // Submitted URLs awaiting their outcome. A textarea line is removed only
+  // when the history store records ``completed`` for that exact URL — failed,
+  // partial and cancelled URLs stay put so they can be retried or re-pasted.
+  const [pending, setPending] = usePersistentState<PendingEntry[]>(
+    "bunkrdownloader:pending-urls",
+    [],
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [directories, setDirectories] = useState({ path: "", entries: [] as string[] });
   const [loadingDirs, setLoadingDirs] = useState(false);
@@ -96,6 +133,58 @@ export function DownloadForm({ settings, onJobStarted }: DownloadFormProps) {
     void loadDirs(undefined, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Drain pending URLs: poll the history store and drop each submitted line
+  // from the textarea only once its own record says ``completed``. Failed,
+  // partial and cancelled URLs stay put so they can be retried. Runs only
+  // while something is pending, so an idle form costs nothing.
+  useEffect(() => {
+    if (!pending.length) return undefined;
+    let cancelled = false;
+    const drain = async () => {
+      if (cancelled) return;
+      // Prune entries that are too old to ever resolve (abandoned jobs).
+      // If that empties the list the effect deactivates via its dependency.
+      const cutoff = Date.now() - PENDING_MAX_AGE_MS;
+      const fresh = pending.filter((p) => Date.parse(p.ts) >= cutoff);
+      if (fresh.length !== pending.length) setPending(fresh);
+      if (!fresh.length) return;
+      try {
+        const { data } = await api.get<HistoryRecord[]>("/history", {
+          // Window must cover everything we're waiting for, plus whatever
+          // landed since the last poll; the endpoint caps limit at 10000.
+          params: { limit: Math.min(10_000, Math.max(1_000, pending.length * 2)) },
+        });
+        if (cancelled) return;
+        const records = data ?? [];
+        // Match on job_id+url so a re-submitted URL is only dropped when
+        // *this* job's record completes, not an earlier job's.
+        const doneKeys = new Set(
+          records
+            .filter((r) => r.outcome === "completed")
+            .map((r) => pendingKey(r.job_id, r.url)),
+        );
+        const doneUrls = new Set<string>();
+        for (const p of pending) {
+          if (doneKeys.has(pendingKey(p.job_id, p.url))) doneUrls.add(p.url);
+        }
+        if (!doneUrls.size) return;
+        // Functional updates: the user may have submitted more URLs (or
+        // edited the textarea) while this fetch was in flight.
+        setPending((prev) => prev.filter((p) => !doneKeys.has(pendingKey(p.job_id, p.url))));
+        setForm((prev) => ({ ...prev, urls: dropLines(prev.urls, doneUrls) }));
+      } catch {
+        // History polling is best-effort; retry on the next tick.
+      }
+    };
+    void drain();
+    const timer = window.setInterval(drain, PENDING_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
 
   const openPicker = async () => {
     const resolved = await loadDirs(form.customPath || undefined, !!form.customPath);
@@ -137,10 +226,19 @@ export function DownloadForm({ settings, onJobStarted }: DownloadFormProps) {
       };
       const { data } = await api.post("/downloads", payload);
       onJobStarted(data.job_id);
-      // The batch is queued: clear the textarea so the form returns to a
-      // clean state (mirrors the batch CLI clearing URLs.txt). Per-URL
-      // results land in the History tab as each URL finishes.
-      setForm((prev) => ({ ...prev, urls: "" }));
+      // Track the submitted URLs as pending: each line leaves the textarea
+      // only when the history store records ``completed`` for it (see the
+      // drain effect above). Failed/partial/cancelled URLs stay for retry.
+      const submittedAt = new Date().toISOString();
+      setPending((prev) => {
+        const known = new Set(prev.map((p) => pendingKey(p.job_id, p.url)));
+        const additions = urls
+          .filter((u) => !known.has(pendingKey(data.job_id, u)))
+          .map((u) => ({ job_id: data.job_id as string, url: u, ts: submittedAt }));
+        const next = [...prev, ...additions];
+        // Bound the list: keep the newest entries if it somehow overflows.
+        return next.length > PENDING_URL_CAP ? next.slice(-PENDING_URL_CAP) : next;
+      });
       // Non-blocking warning if any requested album was already downloaded.
       const hits = data.history_hits ?? {};
       const hitKeys = Object.keys(hits);

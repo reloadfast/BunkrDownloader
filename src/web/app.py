@@ -65,6 +65,7 @@ from src.web.history import (
     history_store,
 )
 from src.web.update_check import get_update_status
+from src.web.url_history import build_paste_record, url_paste_store
 
 _env_version = os.getenv("APP_VERSION", "")
 if _env_version and _env_version.lower() != "latest":
@@ -892,6 +893,18 @@ def _outcome_file_counts(manager: WebLiveManager) -> tuple[int, int]:
     return summary["ok"] + skipped, max(0, summary["not_ok"] - skipped)
 
 
+def _record_url_pastes(job_id: str, urls: list[Any]) -> None:
+    """Append one paste-log record per submitted URL — never breaks a job."""
+
+    for url_obj in urls:
+        try:
+            url_paste_store.append(build_paste_record(job_id=job_id, url=str(url_obj)))
+        except Exception:  # pylint: disable=broad-exception-caught
+            # The paste log is best-effort reference data: a broken store
+            # must never fail the request (same rule as the outcome history).
+            pass
+
+
 def _record_history_url(
     job_id: str,
     url: str,
@@ -1222,6 +1235,7 @@ async def start_download(request: DownloadRequest) -> DownloadResponse:
                 history_hits[album] = record
 
     job = Job(job_id=uuid4().hex, request=request)
+    _record_url_pastes(job.job_id, request.urls)
     await job_store.add(job)
     job.event_broker.publish(_status_event(JobStatus.PENDING))
     job.task = asyncio.create_task(_run_download_job(job))
@@ -1436,6 +1450,35 @@ async def get_history(limit: int = Query(100, ge=1, le=10_000)) -> list[dict[str
     """
 
     return history_store.records(limit=limit)
+
+
+class UrlHistoryPage(BaseModel):
+    """One page of the URL paste-log, newest-first."""
+
+    entries: list[dict[str, Any]]
+    total: int
+    page: int
+    per_page: int
+    pages: int
+
+
+@app.get("/api/url-history", response_model=UrlHistoryPage)
+async def get_url_history(
+    page: int = Query(1, ge=1),
+    per_page: int = Query(100, ge=1, le=500),
+) -> UrlHistoryPage:
+    """Return the paste-log of submitted URLs, newest-first, paginated.
+
+    Each entry contains: ts, url, album_id, job_id. The store is bounded by
+    ``URL_HISTORY_MAX_RECORDS`` (default 5000); this endpoint serves 100
+    entries per page by default (``per_page`` clamped 1–500).
+    """
+
+    entries, total = url_paste_store.page(page=page, per_page=per_page)
+    pages = max(1, (total + per_page - 1) // per_page)
+    return UrlHistoryPage(
+        entries=entries, total=total, page=page, per_page=per_page, pages=pages,
+    )
 
 
 @app.get("/api/meta", response_model=MetaResponse)
