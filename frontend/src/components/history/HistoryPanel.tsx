@@ -12,7 +12,7 @@ import {
   IconButton,
   useToast,
 } from "@chakra-ui/react";
-import { FiRefreshCw } from "react-icons/fi";
+import { FiCheck, FiCopy, FiRefreshCw } from "react-icons/fi";
 import { api } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import {
@@ -54,6 +54,9 @@ export function HistoryPanel({ highlightAlbum, active = true }: HistoryPanelProp
   const [records, setRecords] = useState<HistoryRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  // Row key of the most recently copied URL, so the copy icon can tick to a
+  // check mark briefly without a per-row component.
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const toast = useToast();
 
   const refresh = () => {
@@ -103,6 +106,17 @@ export function HistoryPanel({ highlightAlbum, active = true }: HistoryPanelProp
     } finally {
       setRetrying(false);
     }
+  };
+
+  const copyUrl = async (url: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      toast({ title: "Copy failed", description: "Clipboard unavailable", status: "error" });
+      return;
+    }
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
   };
 
   if (loading && !records.length) {
@@ -200,10 +214,32 @@ export function HistoryPanel({ highlightAlbum, active = true }: HistoryPanelProp
                 <Td maxW="240px" isTruncated title={rec.error ?? undefined}>
                   {rec.error ?? "—"}
                 </Td>
-                <Td maxW="150px" isTruncated title={rec.url}>
-                  <a href={rec.url} target="_blank" rel="noopener noreferrer">
-                    {rec.album_id || rec.url}
-                  </a>
+                <Td maxW="240px">
+                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)" }}>
+                    <a
+                      href={rec.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={rec.url}
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        minWidth: 0,
+                      }}
+                    >
+                      {rec.url}
+                    </a>
+                    <IconButton
+                      aria-label="Copy URL"
+                      size="xs"
+                      variant="ghost"
+                      colorScheme="gray"
+                      flexShrink={0}
+                      icon={copiedKey === `${rec.job_id}-${rec.ts}` ? <FiCheck /> : <FiCopy />}
+                      onClick={() => void copyUrl(rec.url, `${rec.job_id}-${rec.ts}`)}
+                    />
+                  </div>
                 </Td>
                 <Td>
                   {isRetryable(rec.outcome) && (
