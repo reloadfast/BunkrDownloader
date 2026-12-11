@@ -261,3 +261,86 @@ def test_download_skips_entirely_when_already_cancelled(tmp_path, fake_live_mana
     with patch.object(dl, "attempt_download") as attempt:
         assert dl.download() is None
     attempt.assert_not_called()
+
+
+# ---- per-task skip (web UI) ------------------------------------------------
+
+def test_skip_task_is_scoped_and_idempotent():
+    ctx = make_transfer_context(_args())
+    ctx.skip_task(2)
+    ctx.skip_task(2)                       # idempotent
+    assert ctx.is_task_skipped(2)
+    assert not ctx.is_task_skipped(3)
+
+
+def test_task_stop_event_tracks_skip_and_cancel():
+    ctx = make_transfer_context(_args())
+    stop = ctx.task_stop_event(1)
+    other = ctx.task_stop_event(2)
+    assert not stop.is_set()
+    ctx.skip_task(1)
+    assert stop.is_set() and not other.is_set()
+    ctx.cancel_event.set()
+    assert other.is_set()                   # the view includes the job-wide flag
+
+
+def test_task_stop_event_wait_wakes_on_skip():
+    ctx = make_transfer_context(_args())
+    stop = ctx.task_stop_event(1)
+    assert stop.wait(timeout=0.01) is False
+    threading.Timer(0.02, ctx.skip_task, args=(1,)).start()
+    start = time.monotonic()
+    assert stop.wait(timeout=2) is True
+    assert time.monotonic() - start < 1.0   # wakes within a poll slice or two
+
+
+def test_task_stop_event_wait_wakes_on_cancel():
+    # A job-wide cancel must not sit out a backoff sleep either.
+    ctx = make_transfer_context(_args())
+    stop = ctx.task_stop_event(1)
+    threading.Timer(0.02, ctx.cancel_event.set).start()
+    start = time.monotonic()
+    assert stop.wait(timeout=2) is True
+    assert time.monotonic() - start < 1.0
+
+
+def test_download_skips_entirely_when_task_skipped(tmp_path, fake_live_manager):
+    dl = _dl(fake_live_manager, tmp_path, "https://cdn.example/file.bin")
+    dl._ctx.skip_task(dl.download_info.task)
+    with patch.object(dl, "attempt_download") as attempt:
+        assert dl.download() is None
+    attempt.assert_not_called()
+    events = [name for name, _ in fake_live_manager.logs]
+    assert "Skipped download" in events
+    assert fake_live_manager.task_updates[-1][1]["visible"] is False
+
+
+def test_skipped_failure_is_not_queued(tmp_path, fake_live_manager):
+    dl = _dl(fake_live_manager, tmp_path, "https://cdn.example/file.bin")
+    assert dl._handle_failed_download(is_final_attempt=False, skipped=True) is None
+    queued = dl._handle_failed_download(is_final_attempt=False, cancelled=False)
+    assert queued is not None and queued["filename"] == "file.bin"
+
+
+def test_skip_wakes_backoff(tmp_path, fake_live_manager):
+    dl = _dl(fake_live_manager, tmp_path, "https://cdn.example/file.bin")
+    threading.Timer(0.1, lambda: dl._ctx.skip_task(dl.download_info.task)).start()
+    start = time.monotonic()
+    assert dl._retry_with_backoff(0, event="Retrying download") is False
+    assert time.monotonic() - start < 2.0                  # the backoff itself is >= 4 s
+
+
+def test_skip_stops_transfer_between_chunks(range_server, tmp_path, fake_live_manager):
+    range_server.chunk_delay = 0.05        # a full transfer takes seconds; skip must not
+    dl = _dl(fake_live_manager, tmp_path, range_server.url)
+    timer = threading.Timer(0.15, dl._ctx.skip_task, args=(dl.download_info.task,))
+    start = time.monotonic()
+    timer.start()
+    outcome = dl.attempt_download(str(tmp_path / "file.bin"))
+    elapsed = time.monotonic() - start
+    timer.join()
+    assert outcome is DownloadOutcome.RETRYABLE_FAILURE
+    assert elapsed < 0.15 + 1.0             # a full transfer needs ~2 s+ per segment
+    # The partial stays on disk, resumable by a later run (same rule as cancel).
+    saved = load_manifest(manifest_path(temp_path_for(tmp_path / "file.bin")))
+    assert saved is not None and 0 < saved.bytes_done < len(range_server.data)

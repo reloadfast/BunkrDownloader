@@ -106,6 +106,11 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         self.live_manager = live_manager
         self.retries = retries
         self._ctx = transfer_context or make_transfer_context(session_info.args)
+        # Per-task stop view: set when the job is cancelled OR when the user
+        # asked to skip THIS task (web skip endpoint). Passed to the chunk
+        # loops in place of the raw cancel event so a skip stops one file
+        # without touching the job-wide flag.
+        self._stop = self._ctx.task_stop_event(self.download_info.task)
         self._settings: TransferSettings | None = None
         self._remote: RemoteInfo | None = None
         self._probe_failed = False      # the current _remote was synthesised from a manifest
@@ -120,12 +125,12 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         return self._settings or self._ctx.settings
 
     def _pause(self, seconds: float) -> bool:
-        """Back off for ``seconds``; False (immediately) if the job is cancelled."""
-        return not self._ctx.cancel_event.wait(seconds)
+        """Back off for ``seconds``; False (immediately) if cancelled or skipped."""
+        return not self._stop.wait(seconds)
 
     def attempt_download(self, final_path: str) -> DownloadOutcome:
         """Download ``final_path`` with retries, segmentation and resume."""
-        if self._ctx.cancelled:
+        if self._stop.is_set():
             return DownloadOutcome.RETRYABLE_FAILURE
         headers = self._download_headers()
         settings = self._ctx.settings
@@ -357,13 +362,13 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         )
         attempt = 0
         while attempt < self.retries:
-            if self._ctx.cancelled:
+            if self._stop.is_set():
                 return DownloadOutcome.RETRYABLE_FAILURE
             downloader = SegmentedDownloader(
                 url=self.download_info.download_link, headers=headers, temp_path=temp_path,
                 manifest=manifest, progress_manager=self.live_manager,
                 task=self.download_info.task, governor=self._ctx.governor,
-                cancel_event=self._ctx.cancel_event,
+                cancel_event=self._stop,
             )
             outcome = downloader.run()
             if outcome is SegmentedOutcome.COMPLETE:
@@ -502,7 +507,7 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
             )
         attempt = 0
         while attempt < self.retries:
-            if self._ctx.cancelled:
+            if self._stop.is_set():
                 return DownloadOutcome.RETRYABLE_FAILURE
             resume_from = self._single_resume_offset(temp_path, manifest)
             request_headers = dict(headers)
@@ -511,7 +516,7 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
             failure: RequestException | None = None
             verdict: _SingleVerdict | None = None
             try:
-                with self._ctx.governor.slot(cancel_event=self._ctx.cancel_event):
+                with self._ctx.governor.slot(cancel_event=self._stop):
                     response: requests.Response | None = None
                     try:
                         response = requests.get(
@@ -534,7 +539,7 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
                                     self.live_manager,
                                     download_url=self.download_info.download_link,
                                     download_headers=headers, resume_from=resume_from,
-                                    manifest=manifest, cancel_event=self._ctx.cancel_event,
+                                    manifest=manifest, cancel_event=self._stop,
                                 )
                         response.close()
             except Cancelled:
@@ -589,6 +594,10 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         """Handle the download process."""
         if self._ctx.cancelled:
             return None
+        if self._ctx.is_task_skipped(self.download_info.task):
+            # The user asked to skip this file (web UI): record it and move
+            # on — no probe, no transfer, never queued for the retry pass.
+            return self._record_user_skip()
         is_final_attempt = self.retries == 1
         is_offline = subdomain_is_offline(
             self.download_info.download_link,
@@ -619,6 +628,7 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
         if outcome is not DownloadOutcome.SUCCESS:
             return self._handle_failed_download(
                 is_final_attempt=is_final_attempt, cancelled=self._ctx.cancelled,
+                skipped=self._ctx.is_task_skipped(self.download_info.task),
             )
 
         return None
@@ -863,13 +873,31 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
             return ""
         return f" Last error: {self._last_error}"
 
+    def _record_user_skip(self) -> None:
+        """Record a user-requested skip: log it, hide the row, keep the partial.
+
+        The event name is the same ``Skipped download`` the pipeline uses for
+        skip-because-exists, so the web history folds user skips into
+        ``files_ok`` exactly like that path: a deliberate skip is not a
+        failure. Any partial on disk stays resumable for a later run.
+        """
+        self.live_manager.update_log(
+            event="Skipped download",
+            details=(
+                f"Skipped {self.download_info.filename}: you asked to skip this "
+                "file. Any partial on disk stays resumable for a later run."
+            ),
+        )
+        self.live_manager.update_task(self.download_info.task, completed=100, visible=False)
+
     def _handle_failed_download(
-        self, *, is_final_attempt: bool, cancelled: bool = False,
+        self, *, is_final_attempt: bool, cancelled: bool = False, skipped: bool = False,
     ) -> dict | None:
         """Handle a failed download after all retry attempts.
 
         A ``cancelled`` job is never queued for the retry pass nor written to
-        the session log: its partial stays on disk for a later run.
+        the session log: its partial stays on disk for a later run. A
+        ``skipped`` task (the user asked to skip it) is treated the same way.
         """
         if cancelled:
             self.live_manager.update_log(
@@ -877,6 +905,10 @@ class MediaDownloader:  # pylint: disable=too-many-instance-attributes
                 details=f"Stopped {self.download_info.filename}: the job was cancelled.",
             )
             self.live_manager.update_task(self.download_info.task, visible=False)
+            return None
+
+        if skipped:
+            self._record_user_skip()
             return None
 
         if not is_final_attempt:

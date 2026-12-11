@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import requests
 from requests.exceptions import ChunkedEncodingError, RequestException
@@ -33,6 +34,9 @@ from .transfer_manifest import (
     save_manifest,
     sync_data,
 )
+
+if TYPE_CHECKING:
+    from .transfer_context import EventLike
 
 
 class TransferMode(Enum):
@@ -149,7 +153,7 @@ class SegmentedDownloader:  # pylint: disable=too-many-instance-attributes,too-f
         progress_manager: ProgressManager,
         task: int,
         governor: ConnectionGovernor | None = None,
-        cancel_event: threading.Event | None = None,
+        cancel_event: EventLike | None = None,
         timeout: float | None = None,
         flush_bytes: int = MANIFEST_FLUSH_BYTES,
     ) -> None:

@@ -5,11 +5,10 @@ from __future__ import annotations
 import logging
 import math
 import shutil
-import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from enum import IntEnum
 from pathlib import Path
-from typing import IO, Callable
+from typing import IO, TYPE_CHECKING, Callable
 
 import requests
 from requests import Response
@@ -26,6 +25,9 @@ from .transfer_manifest import (
     sync_file,
     temp_path_for,
 )
+
+if TYPE_CHECKING:
+    from .transfer_context import EventLike
 
 DEFAULT_UNKNOWN_SIZE_BASELINE = 50 * 1024 * 1024
 MANIFEST_FLUSH_BYTES = 8 * 1024 * 1024
@@ -286,7 +288,7 @@ def save_file_with_progress(  # pylint: disable=too-many-locals,too-many-argumen
     download_headers: dict[str, str] | None = None,
     resume_from: int = 0,
     manifest: TransferManifest | None = None,
-    cancel_event: threading.Event | None = None,
+    cancel_event: EventLike | None = None,
 ) -> DownloadOutcome:
     """Save the file from the response to the specified path.
 

@@ -141,3 +141,60 @@ def test_cancel_endpoint_sets_the_jobs_transfer_cancel_event() -> None:
         assert resp.json()["status"] == "cancelled"
         assert seen[0].cancel_event.is_set()
         assert seen[0].cancel_event is web_app.job_store.get(job_id).cancel_event
+
+
+def test_skip_endpoint_marks_task_on_the_jobs_transfer_context() -> None:
+    """``POST /tasks/{id}/skip`` reaches the job's TransferContext mid-run."""
+
+    seen: list = []
+
+    async def _blocking(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
+        seen.append(transfer_context)
+        await asyncio.sleep(30)
+
+    with (
+        patch("src.web.app.validate_and_download", side_effect=_blocking),
+        patch("src.web.app.get_bunkr_status_cached", return_value={}),
+        TestClient(fastapi_app) as client,
+    ):
+        job_id = client.post(
+            "/api/downloads", json={"urls": ["https://bunkr.test/a/s"]},
+        ).json()["job_id"]
+        deadline = time.time() + 5
+        while not seen and time.time() < deadline:
+            time.sleep(0.02)
+        assert seen and seen[0] is not None
+
+        resp = client.post(f"/api/downloads/{job_id}/tasks/3/skip")
+        assert resp.status_code == 200
+        assert resp.json() == {"job_id": job_id, "task_id": 3, "status": "skipped"}
+        assert seen[0].is_task_skipped(3)
+        assert not seen[0].is_task_skipped(4)
+
+        # The job itself keeps running: a later job-wide cancel still works.
+        cancel = client.post(f"/api/downloads/{job_id}/cancel")
+        assert cancel.json()["status"] == "cancelled"
+
+
+def test_skip_endpoint_rejects_unknown_job_and_finished_jobs() -> None:
+    """404 for an unknown job; 409 once the job reached a terminal status."""
+
+    with (
+        patch("src.web.app.validate_and_download", side_effect=_fake_validate),
+        patch("src.web.app.get_bunkr_status_cached", return_value={}),
+        TestClient(fastapi_app) as client,
+    ):
+        assert client.post("/api/downloads/missing/tasks/0/skip").status_code == 404
+
+        job_id = client.post(
+            "/api/downloads", json={"urls": ["https://bunkr.test/a/d"]},
+        ).json()["job_id"]
+        deadline = time.time() + 5
+        status = ""
+        while time.time() < deadline:
+            status = client.get(f"/api/downloads/{job_id}").json()["status"]
+            if status in ("completed", "failed", "cancelled"):
+                break
+            time.sleep(0.05)
+        assert status == "completed"
+        assert client.post(f"/api/downloads/{job_id}/tasks/0/skip").status_code == 409

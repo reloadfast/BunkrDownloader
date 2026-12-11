@@ -52,7 +52,7 @@ from src.config import (
     get_network_settings,
     resolve_transfer_settings,
 )
-from src.downloaders.transfer_context import make_transfer_context
+from src.downloaders.transfer_context import TransferContext, make_transfer_context
 from src.file_utils import PathOutsideSandboxError, resolve_within_allowed_root
 from src.web.history import (
     OUTCOME_CANCELLED,
@@ -751,6 +751,9 @@ class Job:  # pylint: disable=too-many-instance-attributes
     # The job's TransferContext cancel flag: set by the cancel endpoint so
     # download threads (which outlive task.cancel()) stop within one chunk.
     cancel_event: threading.Event = field(default_factory=threading.Event)
+    # The job's TransferContext, built when the job starts running: the
+    # per-task skip endpoint reaches it to mark individual tasks skipped.
+    transfer_context: TransferContext | None = None
 
     def __post_init__(self) -> None:
         # Binding the broker before the manager is constructed is load-bearing:
@@ -1053,6 +1056,9 @@ async def _run_download_job(job: Job) -> None:
         transfer_context = make_transfer_context(
             job_args_preview, cancel_event=job.cancel_event,
         )
+        # Exposed on the job so the per-task skip endpoint can mark tasks
+        # skipped while the job is running.
+        job.transfer_context = transfer_context
         bunkr_status = await asyncio.to_thread(get_bunkr_status_cached, job_network)
         if not isinstance(bunkr_status, dict):
             logger.warning(
@@ -1321,6 +1327,44 @@ async def cancel_download(job_id: str) -> dict[str, Any]:
         pass
 
     return {"status": job.status.value}
+
+
+@app.post("/api/downloads/{job_id}/tasks/{task_id}/skip")
+async def skip_download_task(job_id: str, task_id: int) -> dict[str, Any]:
+    """Skip one task of a running job at the user's request.
+
+    The skipped file stops between chunks and is never queued for the retry
+    pass; any partial already on disk stays resumable for a later run. The
+    job itself keeps running — this is the per-file counterpart of the
+    job-wide cancel endpoint.
+    """
+
+    job = job_store.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    if job.status in _TERMINAL_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Job is {job.status.value}; nothing left to skip",
+        )
+
+    ctx = job.transfer_context
+    if ctx is None:
+        # The job task has not reached the point where its TransferContext
+        # exists yet (PENDING, or between creation and first run).
+        raise HTTPException(status_code=409, detail="Job has not started yet")
+
+    ctx.skip_task(task_id)
+
+    # Immediate UI feedback: hide the row now instead of waiting for the
+    # worker to notice between chunks — a file queued behind the worker
+    # semaphore would otherwise keep its row until a slot opened. The
+    # worker's own update_task when it stops is a no-op afterwards.
+    if job.manager:
+        job.manager.update_task(task_id, completed=100, visible=False)
+
+    return {"job_id": job_id, "task_id": task_id, "status": "skipped"}
 
 
 @app.get("/api/downloads/{job_id}/events")

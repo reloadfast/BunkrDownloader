@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import threading
 from contextlib import contextmanager
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
+
+if TYPE_CHECKING:
+    from .transfer_context import EventLike
 
 
 class Cancelled(Exception):
@@ -63,8 +66,8 @@ class ConnectionGovernor:
     @contextmanager
     def slot(
         self,
-        cancel_event: threading.Event | None = None,
-        stop_event: threading.Event | None = None,
+        cancel_event: EventLike | None = None,
+        stop_event: EventLike | None = None,
     ) -> Iterator[None]:
         """Hold one connection slot for the duration of the ``with`` block.
 
