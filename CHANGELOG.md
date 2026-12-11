@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## v0.23.0 (2026-12-11)
+
+### Feature
+
+* feat(web): allow manually skipping individual downloads
+
+POST /api/downloads/{id}/tasks/{task_id}/skip marks one task skipped on
+the job&#39;s TransferContext (404 unknown job, 409 once terminal). The
+pipeline honours a skip through the per-task stop view
+(TransferContext.task_stop_event): MediaDownloader polls it in place of
+the raw cancel event everywhere, so a skipped file stops between chunks,
+keeps its partial resumable on disk, and is never queued for the retry
+pass while the rest of the job continues.
+
+Skips log the same &#34;Skipped download&#34; event as skip-because-exists, so
+the history store folds them into files_ok — a deliberate skip is not a
+failure. The frontend TaskRow grows a skip button (shown while the job
+is pending/running); the endpoint also hides the row immediately for
+queued files.
+
+Also completes the skip plumbing already staged in the tree:
+TransferContext.skip_task/is_task_skipped, the _TaskStopEvent view (its
+wait() now wakes on either the job-cancel flag or the task skip, so a
+cancel never sits out a backoff sleep), and the EventLike Protocol
+annotation shared by the governor slot, SegmentedDownloader and
+save_file_with_progress. The AGENTS.md bytes_total doc line for the
+already-released per-URL size feature rides along. ([`45227e7`](https://github.com/reloadfast/BunkrDownloader/commit/45227e7d2e00e0b1827c2355d917d606a6691b03))
+
+* feat(web): show full URL with copy button in the history tab
+
+The History tab&#39;s URL column rendered the album key as its link text, so the actual URL was never visible and there was no way to copy it. Render the real URL (truncated, full value on hover) and add a copy-to-clipboard button beside it, mirroring the URL History tab&#39;s pattern. ([`b1c7f4a`](https://github.com/reloadfast/BunkrDownloader/commit/b1c7f4abcb6c908ebdde4008b7166cd75d3598ab))
+
+* feat(web): record and show per-URL file size in download history
+
+History records now carry bytes_total: the sum of the per-task sizes the
+pipeline reported for one URL, scoped by the same _url_task_floor
+watermark as the outcome counts (WebLiveManager.url_bytes_total()).
+Null when nothing reported a size (e.g. every file skipped because it
+already existed). The History tab grows a Size column rendering it via
+the shared formatBytes helper. ([`a815786`](https://github.com/reloadfast/BunkrDownloader/commit/a8157860f15ca63bb0585a12e33e0babfb69e92d))
+
 ## v0.22.0 (2026-12-11)
 
 ### Feature
