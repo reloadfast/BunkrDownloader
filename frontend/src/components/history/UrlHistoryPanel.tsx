@@ -11,7 +11,7 @@ import {
   IconButton,
   useToast,
 } from "@chakra-ui/react";
-import { FiRefreshCw } from "react-icons/fi";
+import { FiCheck, FiCopy, FiRefreshCw } from "react-icons/fi";
 import { api } from "../../lib/api";
 import type { UrlHistoryPage } from "../../lib/url-history";
 
@@ -36,7 +36,21 @@ export function UrlHistoryPanel({ active = true }: UrlHistoryPanelProps) {
   const [data, setData] = useState<UrlHistoryPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(1);
+  // Row key of the most recently copied URL, so the copy icon can tick to a
+  // check mark briefly without a per-row component.
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const toast = useToast();
+
+  const copyUrl = async (url: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      toast({ title: "Copy failed", description: "Clipboard unavailable", status: "error" });
+      return;
+    }
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+  };
 
   useEffect(() => {
     if (!active) return undefined;
@@ -113,10 +127,32 @@ export function UrlHistoryPanel({ active = true }: UrlHistoryPanelProps) {
                 <Td>
                   <Badge colorScheme="gray">{entry.album_id || "(unknown)"}</Badge>
                 </Td>
-                <Td maxW="320px" isTruncated title={entry.url}>
-                  <a href={entry.url} target="_blank" rel="noopener noreferrer">
-                    {entry.url}
-                  </a>
+                <Td maxW="320px">
+                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)" }}>
+                    <a
+                      href={entry.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={entry.url}
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        minWidth: 0,
+                      }}
+                    >
+                      {entry.url}
+                    </a>
+                    <IconButton
+                      aria-label="Copy URL"
+                      size="xs"
+                      variant="ghost"
+                      colorScheme="gray"
+                      flexShrink={0}
+                      icon={copiedKey === `${entry.job_id}-${entry.ts}-${index}` ? <FiCheck /> : <FiCopy />}
+                      onClick={() => void copyUrl(entry.url, `${entry.job_id}-${entry.ts}-${index}`)}
+                    />
+                  </div>
                 </Td>
                 <Td maxW="120px" isTruncated title={entry.job_id}>
                   <Text fontFamily="mono" fontSize="xs">
