@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.22.0 (2026-12-11)
+
+### Feature
+
+* feat(web): copy button next to URLs in the URL history tab ([`6c21658`](https://github.com/reloadfast/BunkrDownloader/commit/6c21658a81f9eb193227a6263ff43fb9e7e10ac3))
+
 ## v0.21.0 (2026-12-10)
 
 ### Feature
