@@ -17,6 +17,8 @@ export interface HistoryRecord {
   files_total: number;
   files_ok: number;
   files_not_ok: number;
+  /** Summed size (bytes) of the URL's files; null/absent when nothing reported one. */
+  bytes_total?: number | null;
   error: string | null;
   reason: HistoryReason | null;
   ts: string;

@@ -74,8 +74,22 @@ class TestBuildRecord:
         assert record["files_total"] == 5
         assert record["files_ok"] == 5
         assert record["files_not_ok"] == 0
+        # No file reported a size -> the record carries None, not a fake 0.
+        assert record["bytes_total"] is None
         assert record["error"] is None
         assert "ts" in record
+
+    def test_bytes_total_passes_through(self) -> None:
+        record = build_record(
+            job_id="job123",
+            url="https://bunkr.cr/a/abc",
+            outcome=OUTCOME_COMPLETED,
+            files_total=1,
+            files_ok=1,
+            files_not_ok=0,
+            bytes_total=4096,
+        )
+        assert record["bytes_total"] == 4096
 
     def test_includes_error_when_provided(self) -> None:
         record = build_record(

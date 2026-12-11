@@ -14,6 +14,7 @@ import {
 } from "@chakra-ui/react";
 import { FiRefreshCw } from "react-icons/fi";
 import { api } from "../../lib/api";
+import { formatBytes } from "../../lib/format";
 import {
   type HistoryRecord,
   isRetryable,
@@ -42,7 +43,8 @@ const REASON_COLOR: Record<string, string> = {
 
 /**
  * Download-history table: timestamp, album key, outcome, files ok/total,
- * failure reason, error, retry action. Fetches GET /api/history on mount.
+ * total size, failure reason, error, retry action. Fetches GET /api/history
+ * on mount.
  *
  * Retry re-submits the record's URL through the normal POST /api/downloads
  * path, so a retried batch behaves exactly like a fresh paste: per-URL
@@ -152,6 +154,7 @@ export function HistoryPanel({ highlightAlbum, active = true }: HistoryPanelProp
             <Th>Album</Th>
             <Th>Outcome</Th>
             <Th>Files</Th>
+            <Th>Size</Th>
             <Th>Why</Th>
             <Th>Error</Th>
             <Th>URL</Th>
@@ -181,6 +184,9 @@ export function HistoryPanel({ highlightAlbum, active = true }: HistoryPanelProp
                       ({rec.files_not_ok} failed)
                     </Text>
                   )}
+                </Td>
+                <Td whiteSpace="nowrap" title={rec.bytes_total != null ? `${rec.bytes_total} bytes` : undefined}>
+                  {formatBytes(rec.bytes_total)}
                 </Td>
                 <Td>
                   {rec.reason ? (

@@ -140,6 +140,40 @@ async def test_task_outcome_summary_is_scoped_per_url() -> None:
 
 
 @pytest.mark.asyncio
+async def test_url_bytes_total_is_scoped_per_url() -> None:
+    """The summed file size must not leak across URLs of one batch job.
+
+    Same per-URL watermark rule as ``task_outcome_summary``: each history
+    record carries the size of one URL only.
+    """
+
+    broker = JobEventBroker()
+    broker.bind(asyncio.get_running_loop())
+    mgr = WebLiveManager(broker)
+
+    # URL 1: two tasks reporting sizes.
+    first = mgr.add_task(current_task=0)
+    second = mgr.add_task(current_task=1)
+    mgr.update_task(first, completed=0, bytes_total=1000)
+    mgr.update_task(second, completed=0, bytes_total=2000)
+    await asyncio.sleep(0.02)
+    assert mgr.url_bytes_total() == 3000
+
+    # URL 2 after the per-URL reset: only its own sizes count.
+    mgr.reset_failure_observation()
+    third = mgr.add_task(current_task=0)
+    mgr.update_task(third, completed=0, bytes_total=500)
+    await asyncio.sleep(0.02)
+    assert mgr.url_bytes_total() == 500
+
+    # A URL whose tasks never report a size yields None ("—" in the UI).
+    mgr.reset_failure_observation()
+    mgr.add_task(current_task=0)
+    await asyncio.sleep(0.02)
+    assert mgr.url_bytes_total() is None
+
+
+@pytest.mark.asyncio
 async def test_update_maintenance_publishes_structured_envelope() -> None:
     """Structured maintenance events keep the subdomain / count fields intact."""
 

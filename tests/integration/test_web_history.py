@@ -187,6 +187,50 @@ class TestHistoryRecording:
             assert record["files_not_ok"] == 0
 
 
+    def test_record_carries_summed_bytes_scoped_per_url(self, tmp_path) -> None:
+        """bytes_total sums the per-file sizes, scoped per URL in a batch.
+
+        The size of one URL's files must never leak into the next URL's
+        record — the same per-URL watermark rule the outcome counts follow.
+        """
+
+        async def _fake_validate(bunkr_status, url, manager, args=None, transfer_context=None):  # pylint: disable=unused-argument
+            manager.add_overall_task("fake-album", num_tasks=2)
+            task1 = manager.add_task(current_task=0)
+            task2 = manager.add_task(current_task=1)
+            if str(url).endswith("/sized"):
+                manager.update_task(task1, completed=100, bytes_total=1500)
+                manager.update_task(task2, completed=100, bytes_total=2500)
+            else:
+                # No size reported at all (e.g. every file skipped because
+                # it already existed on disk): the record must carry None.
+                manager.update_task(task1, completed=100)
+                manager.update_task(task2, completed=100)
+
+        urls = [
+            "https://bunkr.test/a/sized",
+            "https://bunkr.test/a/unsized",
+        ]
+        with (
+            patch("src.web.app.validate_and_download", side_effect=_fake_validate),
+            patch("src.web.app.get_bunkr_status_cached", return_value={}),
+            patch.dict("os.environ", {"HISTORY_PATH": str(tmp_path / "h.jsonl")}),
+            TestClient(fastapi_app) as client,
+        ):
+            client.post("/api/downloads", json={"urls": urls})
+            time.sleep(0.3)
+
+            records = history_store.records(limit=10)
+            by_album = {r["album_id"]: r for r in records}
+            assert by_album["sized"]["bytes_total"] == 4000
+            assert by_album["unsized"]["bytes_total"] is None
+            # The endpoint serves the same field (records pass through raw).
+            resp = client.get("/api/history?limit=10")
+            assert resp.status_code == 200
+            served = {r["album_id"]: r for r in resp.json()}
+            assert served["sized"]["bytes_total"] == 4000
+
+
 class TestHistoryAPI:
     """GET /api/history returns records newest-first."""
 

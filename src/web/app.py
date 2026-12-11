@@ -632,6 +632,29 @@ class WebLiveManager:  # pylint: disable=too-many-instance-attributes
             "reasons": self._failure_events,
         }
 
+    def url_bytes_total(self) -> int | None:
+        """Return the summed size (bytes) of files reported for one URL.
+
+        Sums ``bytes_total`` across the tasks created at or above the
+        watermark set by :meth:`reset_failure_observation`, so each history
+        record carries the size of a single URL — never a batch-cumulative
+        total. Returns ``None`` when no task reported a size (nothing was
+        transferred, or every file was skipped because it already existed on
+        disk — the skip path does not report sizes).
+        """
+
+        floor = self._url_task_floor
+        total = 0
+        known = False
+        for task in self._tasks.values():
+            if task["id"] < floor:
+                continue
+            size = task.get("bytes_total")
+            if size is not None:
+                total += size
+                known = True
+        return total if known else None
+
     def log_debug(self, *, event: str, details: str) -> None:
         """Emit a log entry only when the current log level enables debug output."""
 
@@ -927,6 +950,7 @@ def _record_history_url(
             files_total=summary["total"],
             files_ok=files_ok,
             files_not_ok=files_not_ok,
+            bytes_total=manager.url_bytes_total(),
             error=error,
             # No error message -> no failure to classify. Labelling clean
             # records "unknown" made successful rows look suspicious.
@@ -1444,7 +1468,9 @@ async def get_history(limit: int = Query(100, ge=1, le=10_000)) -> list[dict[str
     """Return download history records newest-first.
 
     Each record contains: job_id, url, album_id, outcome, files_total,
-    files_ok, files_not_ok, error, ts. The store is bounded by
+    files_ok, files_not_ok, bytes_total, error, ts. ``bytes_total`` is the
+    summed size (bytes) of the URL's files whose size the pipeline reported
+    (``None`` when nothing reported one). The store is bounded by
     ``HISTORY_MAX_RECORDS`` (default 5000); this endpoint returns up to
     ``limit`` records (capped at 10000 by the Query validator).
     """

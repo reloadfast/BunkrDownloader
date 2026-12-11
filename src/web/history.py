@@ -146,16 +146,20 @@ def build_record(  # pylint: disable=too-many-arguments
     files_not_ok: int,
     error: str | None = None,
     reason: str | None = None,
+    bytes_total: int | None = None,
 ) -> dict[str, Any]:
     """Build one history record dict.
 
     Shape (one JSON object per line in ``history.jsonl``):
 
     ``job_id``/``url``/``album_id``/``outcome``/``files_total``/``files_ok``/
-    ``files_not_ok``/``error``/``reason``/``ts``. ``files_ok`` counts files
-    in their desired state: downloaded this run or skipped because they
-    already existed on disk; ``files_not_ok`` counts tasks the pipeline hid
-    as failures (fetch failure, maintenance). ``reason`` classifies failures
+    ``files_not_ok``/``bytes_total``/``error``/``reason``/``ts``. ``files_ok``
+    counts files in their desired state: downloaded this run or skipped because
+    they already existed on disk; ``files_not_ok`` counts tasks the pipeline hid
+    as failures (fetch failure, maintenance). ``bytes_total`` is the summed size
+    (in bytes) of the files whose size the pipeline reported for this URL; it is
+    ``None`` when no file reported one (nothing transferred, or every file was
+    skipped because it already existed on disk). ``reason`` classifies failures
     as permanent/transient/unknown (see :func:`classify_reason`) and is
     ``None`` when ``error`` is; ``error`` carries the raw message.
     """
@@ -168,6 +172,7 @@ def build_record(  # pylint: disable=too-many-arguments
         "files_total": files_total,
         "files_ok": files_ok,
         "files_not_ok": files_not_ok,
+        "bytes_total": bytes_total,
         "error": error,
         "reason": reason,
         "ts": datetime.now(timezone.utc).isoformat(),
